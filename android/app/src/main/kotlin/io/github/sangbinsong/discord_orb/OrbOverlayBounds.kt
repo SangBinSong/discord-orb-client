@@ -12,6 +12,11 @@ import kotlin.math.roundToInt
  * active display area across configuration and orientation changes.
  */
 internal object OrbOverlayBounds {
+    const val MIN_PANEL_WIDTH_DP = 260.0
+    const val MAX_PANEL_WIDTH_DP = 720.0
+    const val MIN_PANEL_HEIGHT_DP = 240.0
+    const val MAX_PANEL_HEIGHT_DP = 800.0
+
     data class DisplaySize(val widthPx: Int, val heightPx: Int)
     data class OverlayRect(val x: Int, val y: Int, val widthPx: Int, val heightPx: Int)
     data class ToastPlacement(
@@ -21,6 +26,84 @@ internal object OrbOverlayBounds {
         val heightPx: Int,
         val direction: String,
     )
+
+    fun clampPanelSizeDp(
+        widthDp: Double,
+        heightDp: Double,
+        maxDisplayWidthDp: Double,
+        maxDisplayHeightDp: Double,
+    ): Pair<Double, Double> {
+        val safeMaxW = maxDisplayWidthDp.coerceAtLeast(1.0).coerceAtMost(MAX_PANEL_WIDTH_DP)
+        val safeMaxH = maxDisplayHeightDp.coerceAtLeast(1.0).coerceAtMost(MAX_PANEL_HEIGHT_DP)
+        val minW = MIN_PANEL_WIDTH_DP.coerceAtMost(safeMaxW)
+        val minH = MIN_PANEL_HEIGHT_DP.coerceAtMost(safeMaxH)
+        val w = (if (widthDp.isFinite()) widthDp else MIN_PANEL_WIDTH_DP).coerceIn(minW, safeMaxW)
+        val h = (if (heightDp.isFinite()) heightDp else MIN_PANEL_HEIGHT_DP).coerceIn(minH, safeMaxH)
+        return w to h
+    }
+
+    fun computePanelPlacement(
+        orbX: Int,
+        orbY: Int,
+        orbSizePx: Int,
+        panelWidthPx: Int,
+        panelHeightPx: Int,
+        marginPx: Int,
+        gapPx: Int,
+        display: DisplaySize,
+    ): ToastPlacement {
+        val maxWidth = (display.widthPx - marginPx * 2).coerceAtLeast(1)
+        val maxHeight = (display.heightPx - marginPx * 2).coerceAtLeast(1)
+        val width = panelWidthPx.coerceIn(1, maxWidth)
+        val height = panelHeightPx.coerceIn(1, maxHeight)
+
+        val orbCenterX = orbX + orbSizePx / 2
+        val rawX = if (orbCenterX >= display.widthPx / 2) {
+            orbX + orbSizePx - width
+        } else {
+            orbX
+        }
+        val minX = marginPx.coerceAtMost((display.widthPx - width).coerceAtLeast(0))
+        val maxX = (display.widthPx - width - marginPx).coerceAtLeast(minX)
+        val x = rawX.coerceIn(minX, maxX)
+
+        val topLimit = marginPx.coerceAtMost((display.heightPx - height).coerceAtLeast(0))
+        val bottomLimit = (display.heightPx - marginPx).coerceAtLeast(topLimit + height)
+        val belowTop = orbY + orbSizePx + gapPx
+        val spaceBelow = (bottomLimit - belowTop).coerceAtLeast(0)
+        val aboveBottom = orbY - gapPx
+        val spaceAbove = (aboveBottom - topLimit).coerceAtLeast(0)
+
+        val placeBelow = spaceBelow >= height || spaceBelow >= spaceAbove
+        val direction = if (placeBelow) "below" else "above"
+        val rawY = if (placeBelow) belowTop else (aboveBottom - height)
+        val maxY = (display.heightPx - height - marginPx).coerceAtLeast(topLimit)
+        val y = rawY.coerceIn(topLimit, maxY)
+        return ToastPlacement(x, y, width, height, direction)
+    }
+
+    fun computeQuickMenuPlacement(
+        orbX: Int,
+        orbY: Int,
+        orbSizePx: Int,
+        menuWidthPx: Int,
+        menuHeightPx: Int,
+        marginPx: Int,
+        gapPx: Int,
+        display: DisplaySize,
+    ): Pair<Int, Int> {
+        val placement = computePanelPlacement(
+            orbX = orbX,
+            orbY = orbY,
+            orbSizePx = orbSizePx,
+            panelWidthPx = menuWidthPx,
+            panelHeightPx = menuHeightPx,
+            marginPx = marginPx,
+            gapPx = gapPx,
+            display = display,
+        )
+        return placement.x to placement.y
+    }
 
     fun dpToPx(dp: Double, density: Float): Int {
         if (!dp.isFinite() || dp <= 0.0) return 1

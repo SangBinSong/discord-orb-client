@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../app.dart';
 import '../contracts/orb_window_controller.dart';
 import '../models/message_models.dart';
+import '../models/orb_error.dart';
 
 /// Android implementation of [OrbWindowController] backed by the
 /// `discord_orb/window` [MethodChannel].
@@ -27,6 +28,10 @@ class AndroidOrbWindowController implements OrbWindowController {
       StreamController<bool>.broadcast();
   final StreamController<ChatListLayout> _toastLayoutToggledController =
       StreamController<ChatListLayout>.broadcast();
+  final StreamController<bool> _panelPinnedToggledController =
+      StreamController<bool>.broadcast();
+  final StreamController<ChatListLayout> _chatListLayoutToggledController =
+      StreamController<ChatListLayout>.broadcast();
 
   bool _disposed = false;
   bool _overlayActive = false;
@@ -43,6 +48,9 @@ class AndroidOrbWindowController implements OrbWindowController {
 
   @override
   bool get usesNativeToastOverlay => true;
+
+  @override
+  bool get usesNativePanelOverlay => true;
 
   @override
   bool get keepsBackgroundStreamWhenPaused => _overlayActive;
@@ -115,6 +123,31 @@ class AndroidOrbWindowController implements OrbWindowController {
       _channel.invokeMethod<void>('hideToastStack');
 
   @override
+  Future<void> updatePanelState({
+    required OrbPreviewState state,
+    required List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout = ChatListLayout.standard,
+    bool isPinned = true,
+    bool toastNotificationsEnabled = true,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  }) async {
+    await _channel.invokeMethod<void>('updatePanelState', <String, Object?>{
+      'state': state.name,
+      'messages': messages.map((message) => message.toJson()).toList(),
+      'channelName': channelName,
+      'guildName': guildName,
+      'compact': layout == ChatListLayout.compact,
+      'isPinned': isPinned,
+      'toastNotificationsEnabled': toastNotificationsEnabled,
+      'errorMessage': errorMessage,
+      'retryAfterSeconds': retryAfterSeconds,
+    });
+  }
+
+  @override
   Future<void> setUnreadCount(int count) =>
       _channel.invokeMethod<void>('setUnreadCount', count < 0 ? 0 : count);
 
@@ -132,16 +165,28 @@ class AndroidOrbWindowController implements OrbWindowController {
   @override
   Future<void> setPanelPinned(bool pinned) async {
     _isPanelPinned = pinned;
+    await _channel.invokeMethod<void>(
+      'setPanelPinned',
+      <String, Object?>{'pinned': pinned},
+    );
   }
 
   @override
   Future<void> setToastNotificationsEnabled(bool enabled) async {
     _isToastNotificationsEnabled = enabled;
+    await _channel.invokeMethod<void>(
+      'setToastNotificationsEnabled',
+      <String, Object?>{'enabled': enabled},
+    );
   }
 
   @override
   Future<void> setToastLayout(ChatListLayout layout) async {
     _toastLayout = layout;
+    await _channel.invokeMethod<void>(
+      'setToastLayout',
+      <String, Object?>{'compact': layout == ChatListLayout.compact},
+    );
   }
 
   @override
@@ -163,7 +208,8 @@ class AndroidOrbWindowController implements OrbWindowController {
   Future<void> moveOrbBy(Offset delta) async {}
 
   @override
-  Future<void> showMainWindow() async {}
+  Future<void> showMainWindow() =>
+      _channel.invokeMethod<void>('showMainWindow');
 
   @override
   Stream<void> get onLockOrSleep => _lockOrSleepController.stream;
@@ -184,6 +230,22 @@ class AndroidOrbWindowController implements OrbWindowController {
   @override
   Stream<ChatListLayout> get onToastLayoutToggled =>
       _toastLayoutToggledController.stream;
+
+  @override
+  Stream<bool> get onPanelPinnedToggled =>
+      _panelPinnedToggledController.stream;
+
+  @override
+  Stream<ChatListLayout> get onChatListLayoutToggled =>
+      _chatListLayoutToggledController.stream;
+
+  static bool? _decodeBoolArg(Object? args, String key) {
+    if (args is Map<Object?, Object?>) {
+      final raw = args[key];
+      return raw is bool ? raw : null;
+    }
+    return args is bool ? args : null;
+  }
 
   Future<dynamic> _handleNativeMethodCall(MethodCall call) async {
     if (_disposed) {
@@ -206,6 +268,37 @@ class AndroidOrbWindowController implements OrbWindowController {
         final id = args is Map<Object?, Object?> ? args['messageId'] : args;
         if (id is String && id.isNotEmpty) _toastDismissedController.add(id);
         return null;
+      case 'onToastEnabledToggled':
+        final enabled = _decodeBoolArg(call.arguments, 'enabled');
+        if (enabled != null) {
+          _isToastNotificationsEnabled = enabled;
+          _toastEnabledToggledController.add(enabled);
+        }
+        return null;
+      case 'onToastLayoutToggled':
+        final compact = _decodeBoolArg(call.arguments, 'compact');
+        if (compact != null) {
+          final layout =
+              compact ? ChatListLayout.compact : ChatListLayout.standard;
+          _toastLayout = layout;
+          _toastLayoutToggledController.add(layout);
+        }
+        return null;
+      case 'onPanelPinnedToggled':
+        final pinned = _decodeBoolArg(call.arguments, 'pinned');
+        if (pinned != null) {
+          _isPanelPinned = pinned;
+          _panelPinnedToggledController.add(pinned);
+        }
+        return null;
+      case 'onChatListLayoutToggled':
+        final compact = _decodeBoolArg(call.arguments, 'compact');
+        if (compact != null) {
+          _chatListLayoutToggledController.add(
+            compact ? ChatListLayout.compact : ChatListLayout.standard,
+          );
+        }
+        return null;
       default:
         throw MissingPluginException(
           'Unhandled method ${call.method} on ${_channel.name}',
@@ -224,5 +317,7 @@ class AndroidOrbWindowController implements OrbWindowController {
     await _toastDismissedController.close();
     await _toastEnabledToggledController.close();
     await _toastLayoutToggledController.close();
+    await _panelPinnedToggledController.close();
+    await _chatListLayoutToggledController.close();
   }
 }

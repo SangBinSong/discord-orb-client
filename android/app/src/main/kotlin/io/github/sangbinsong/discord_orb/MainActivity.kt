@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        OrbOverlayBridge.detachActivity(this)
         if (isFinishing && OrbOverlayService.isRunning) {
             OrbOverlayService.hideOrb(this)
         }
@@ -41,11 +42,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OrbOverlayBridge.attachActivity(this)
         pendingInitialAuthLink = extractAuthCallbackUri(intent)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        OrbOverlayBridge.attachActivity(this)
 
         val window = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -110,11 +113,23 @@ class MainActivity : FlutterActivity() {
                     )
                     return
                 }
-                OrbOverlayService.showCollapsedOrb(this)
-                result.success(null)
+                try {
+                    OrbOverlayService.showCollapsedOrb(this)
+                    result.success(null)
+                } catch (err: IllegalStateException) {
+                    result.error(
+                        "OVERLAY_UNAVAILABLE",
+                        "Unable to start overlay foreground service from background.",
+                        err.message,
+                    )
+                }
             }
             "expandPanel" -> {
                 if (!OrbOverlayService.hasOverlayPermission(this)) {
+                    if (OrbOverlayService.isRunning) {
+                        OrbOverlayBridge.notifyLockOrSleep()
+                        OrbOverlayService.hideOrb(this)
+                    }
                     result.error(
                         "OVERLAY_PERMISSION_DENIED",
                         "SYSTEM_ALERT_WINDOW permission is required to expand the overlay.",
@@ -138,7 +153,26 @@ class MainActivity : FlutterActivity() {
                     )
                     return
                 }
-                OrbOverlayService.expandPanel(this, widthDp, heightDp)
+                try {
+                    val direction = OrbOverlayService.expandPanel(this, widthDp, heightDp)
+                    result.success(direction)
+                } catch (err: IllegalStateException) {
+                    result.error(
+                        "OVERLAY_UNAVAILABLE",
+                        "Unable to expand overlay foreground service from background.",
+                        err.message,
+                    )
+                }
+            }
+            "updatePanelState" -> {
+                if (!OrbOverlayService.hasOverlayPermission(this)) {
+                    if (OrbOverlayService.isRunning) {
+                        OrbOverlayBridge.notifyLockOrSleep()
+                        OrbOverlayService.hideOrb(this)
+                    }
+                } else {
+                    OrbOverlayService.updatePanelState(call.arguments as? Map<*, *>)
+                }
                 result.success(null)
             }
             "showToastOverlay" -> {
@@ -170,7 +204,7 @@ class MainActivity : FlutterActivity() {
                 result.success(null)
             }
             "hideToastStack" -> {
-                OrbOverlayService.hideToastStack()
+                OrbOverlayService.hideToastStack(animated = true)
                 result.success(null)
             }
             "setUnreadCount" -> {
@@ -183,6 +217,31 @@ class MainActivity : FlutterActivity() {
                     val count = (call.arguments as? Number)?.toInt() ?: 0
                     OrbOverlayService.setUnreadCount(count)
                 }
+                result.success(null)
+            }
+            "setPanelPinned" -> {
+                val pinned = extractBoolArg(call.arguments, "pinned")
+                if (pinned != null) {
+                    OrbOverlayService.setPanelPinned(pinned)
+                }
+                result.success(null)
+            }
+            "setToastNotificationsEnabled" -> {
+                val enabled = extractBoolArg(call.arguments, "enabled")
+                if (enabled != null) {
+                    OrbOverlayService.setToastNotificationsEnabled(enabled)
+                }
+                result.success(null)
+            }
+            "setToastLayout" -> {
+                val compact = extractBoolArg(call.arguments, "compact")
+                if (compact != null) {
+                    OrbOverlayService.setToastLayout(compact)
+                }
+                result.success(null)
+            }
+            "showMainWindow" -> {
+                bringToForeground()
                 result.success(null)
             }
             "collapsePanel" -> {
@@ -199,6 +258,29 @@ class MainActivity : FlutterActivity() {
                 finishAndRemoveTask()
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private fun extractBoolArg(raw: Any?, key: String): Boolean? {
+        return when (raw) {
+            is Boolean -> raw
+            is Map<*, *> -> raw[key] as? Boolean
+            else -> null
+        }
+    }
+
+    private fun bringToForeground() {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+            )
+        }
+        try {
+            startActivity(intent)
+        } catch (_: Throwable) {
+            // Activity already foregrounded or unable to relaunch.
         }
     }
 

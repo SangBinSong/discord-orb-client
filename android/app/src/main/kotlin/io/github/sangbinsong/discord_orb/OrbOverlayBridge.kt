@@ -8,14 +8,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 /**
- * Thread-safe bridge for delivering native overlay lifecycle events back to
- * the Flutter `discord_orb/window` MethodChannel on the main thread.
+ * Thread-safe bridge for delivering native overlay lifecycle and quick-menu
+ * events back to the Flutter `discord_orb/window` MethodChannel on the main thread.
  */
 internal object OrbOverlayBridge {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var windowChannel: MethodChannel? = null
+    private var quitActivityRef: WeakReference<MainActivity>? = null
 
     fun attachWindowChannel(channel: MethodChannel) {
         windowChannel = channel
@@ -24,6 +26,27 @@ internal object OrbOverlayBridge {
     fun detachWindowChannel(channel: MethodChannel) {
         if (windowChannel === channel) {
             windowChannel = null
+        }
+    }
+
+    fun attachActivity(activity: MainActivity) {
+        quitActivityRef = WeakReference(activity)
+    }
+
+    fun detachActivity(activity: MainActivity) {
+        if (quitActivityRef?.get() === activity) {
+            quitActivityRef = null
+        }
+    }
+
+    fun requestQuitApp() {
+        val action = Runnable {
+            quitActivityRef?.get()?.finishAndRemoveTask()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            mainHandler.post(action)
         }
     }
 
@@ -41,7 +64,23 @@ internal object OrbOverlayBridge {
 
     fun notifyToastDismissed(messageId: String) {
         if (messageId.isEmpty()) return
-        invokeOnMain("onToastDismissed", messageId)
+        invokeOnMain("onToastDismissed", mapOf("messageId" to messageId))
+    }
+
+    fun notifyToastEnabledToggled(enabled: Boolean) {
+        invokeOnMain("onToastEnabledToggled", mapOf("enabled" to enabled))
+    }
+
+    fun notifyToastLayoutToggled(compact: Boolean) {
+        invokeOnMain("onToastLayoutToggled", mapOf("compact" to compact))
+    }
+
+    fun notifyPanelPinnedToggled(pinned: Boolean) {
+        invokeOnMain("onPanelPinnedToggled", mapOf("pinned" to pinned))
+    }
+
+    fun notifyChatListLayoutToggled(compact: Boolean) {
+        invokeOnMain("onChatListLayoutToggled", mapOf("compact" to compact))
     }
 
     private fun invokeOnMain(method: String, arguments: Any? = null) {

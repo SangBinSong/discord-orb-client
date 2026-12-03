@@ -22,6 +22,7 @@ class _RecordingWindowController extends NoopOrbWindowController {
   _RecordingWindowController({
     this.usesNativeWindowDrag = false,
     this.usesNativeToastOverlay = false,
+    this.usesNativePanelOverlay = false,
     this.keepsBackgroundStreamWhenPaused = false,
     this.expandDirection = OrbPanelExpandDirection.below,
     this.toastDirection = OrbPanelExpandDirection.below,
@@ -32,6 +33,9 @@ class _RecordingWindowController extends NoopOrbWindowController {
 
   @override
   final bool usesNativeToastOverlay;
+
+  @override
+  final bool usesNativePanelOverlay;
 
   @override
   final bool keepsBackgroundStreamWhenPaused;
@@ -56,6 +60,28 @@ class _RecordingWindowController extends NoopOrbWindowController {
     bool compact,
   })>[];
   int hideToastStackCount = 0;
+  final List<
+      ({
+        OrbPreviewState state,
+        List<ChannelMessagePreview> messages,
+        String? channelName,
+        String? guildName,
+        ChatListLayout layout,
+        bool isPinned,
+        bool toastNotificationsEnabled,
+        String? errorMessage,
+        int? retryAfterSeconds,
+      })> panelStateUpdates = <({
+    OrbPreviewState state,
+    List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout,
+    bool isPinned,
+    bool toastNotificationsEnabled,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  })>[];
   final List<int> unreadCountCalls = <int>[];
   int collapseCount = 0;
   int hideOrbCount = 0;
@@ -98,6 +124,31 @@ class _RecordingWindowController extends NoopOrbWindowController {
   @override
   Future<void> hideToastStack() async {
     hideToastStackCount += 1;
+  }
+
+  @override
+  Future<void> updatePanelState({
+    required OrbPreviewState state,
+    required List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout = ChatListLayout.standard,
+    bool isPinned = true,
+    bool toastNotificationsEnabled = true,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  }) async {
+    panelStateUpdates.add((
+      state: state,
+      messages: List<ChannelMessagePreview>.unmodifiable(messages),
+      channelName: channelName,
+      guildName: guildName,
+      layout: layout,
+      isPinned: isPinned,
+      toastNotificationsEnabled: toastNotificationsEnabled,
+      errorMessage: errorMessage,
+      retryAfterSeconds: retryAfterSeconds,
+    ));
   }
 
   @override
@@ -3585,6 +3636,127 @@ void main() {
         expect(switchRepo.fetchCalls, 2);
         expect(find.text('Message body 22'), findsOneWidget);
         expect(find.text('Message body 21'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Android native panel overlay syncs messages, live SSE, two-way pin/layout/toast toggles, and fail-closed wipe',
+      (WidgetTester tester) async {
+        final repo = _FakePreviewRepository();
+        final window = _RecordingWindowController(
+          usesNativeToastOverlay: true,
+          usesNativePanelOverlay: true,
+          keepsBackgroundStreamWhenPaused: true,
+        );
+        final controller = OrbShellController();
+        late StreamController<ChannelMessageEvent> streamCtrl;
+        repo.onSubscribe = ({
+          required String guildId,
+          required String channelId,
+          required Object requestToken,
+        }) {
+          streamCtrl = StreamController<ChannelMessageEvent>();
+          return streamCtrl.stream;
+        };
+        repo.onFetch = (_) async => <ChannelMessagePreview>[_msg(1), _msg(2)];
+
+        final pinnedCallbacks = <bool>[];
+        final toastCallbacks = <bool>[];
+        final layoutCallbacks = <ChatListLayout>[];
+        final toastLayoutCallbacks = <ChatListLayout>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: OrbShell(
+                previewRepository: repo,
+                windowController: window,
+                controller: controller,
+                guildId: 'guild-1',
+                channelId: 'channel-1',
+                channelName: 'general',
+                guildName: 'Test Guild',
+                panelPinned: true,
+                onPanelPinnedChanged: pinnedCallbacks.add,
+                toastNotificationsEnabled: true,
+                onToastNotificationsChanged: toastCallbacks.add,
+                chatListLayout: ChatListLayout.standard,
+                onChatListLayoutChanged: layoutCallbacks.add,
+                toastLayout: ChatListLayout.standard,
+                onToastLayoutChanged: toastLayoutCallbacks.add,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Simulate native orb/toast tap opening panel over another app.
+        window.emitToastTapped();
+        await _pumpSettled(tester);
+
+        expect(controller.isPanelOpen, isTrue);
+        expect(window.panelStateUpdates, isNotEmpty);
+        expect(window.panelStateUpdates.last.state, OrbPreviewState.loaded);
+        expect(window.panelStateUpdates.last.messages.map((m) => m.id),
+            <String>['msg_2', 'msg_1']);
+        expect(window.panelStateUpdates.last.channelName, 'general');
+        expect(window.panelStateUpdates.last.layout, ChatListLayout.standard);
+        expect(window.panelStateUpdates.last.isPinned, isTrue);
+
+        // Live SSE create while panel is open immediately syncs to native panel.
+        streamCtrl.add(ChannelMessageEvent.create(message: _msg(3)));
+        await tester.pump();
+        expect(
+          window.panelStateUpdates.last.messages.map((m) => m.id),
+          <String>['msg_3', 'msg_2', 'msg_1'],
+        );
+
+        // Native header pin / toast / chat layout / quick-menu toast layout toggles sync bidirectionally.
+        window.emitPanelPinnedToggled(false);
+        await tester.pump();
+        expect(controller.isPanelPinned, isFalse);
+        expect(pinnedCallbacks, <bool>[false]);
+        expect(window.panelStateUpdates.last.isPinned, isFalse);
+
+        window.emitChatListLayoutToggled(ChatListLayout.compact);
+        await tester.pump();
+        expect(controller.chatListLayout, ChatListLayout.compact);
+        expect(layoutCallbacks, <ChatListLayout>[ChatListLayout.compact]);
+        expect(window.panelStateUpdates.last.layout, ChatListLayout.compact);
+
+        window.emitToastEnabledToggled(false);
+        await tester.pump();
+        expect(controller.isToastNotificationsEnabled, isFalse);
+        expect(toastCallbacks, <bool>[false]);
+        expect(window.panelStateUpdates.last.toastNotificationsEnabled, isFalse);
+
+        window.emitToastLayoutToggled(ChatListLayout.compact);
+        await tester.pump();
+        expect(controller.toastLayout, ChatListLayout.compact);
+        expect(toastLayoutCallbacks, <ChatListLayout>[ChatListLayout.compact]);
+
+        // Terminal 403 error pushes accessDenied with empty messages.
+        streamCtrl.addError(
+          const OrbException(
+            code: 'forbidden',
+            message: 'Access revoked',
+            state: OrbPreviewState.accessDenied,
+            statusCode: 403,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(window.panelStateUpdates.last.state, OrbPreviewState.accessDenied);
+        expect(window.panelStateUpdates.last.messages, isEmpty);
+
+        // Lock/sleep pushes idle + empty messages and wipes memory.
+        window.emitLockOrSleep();
+        await tester.pump();
+        expect(controller.isPanelOpen, isFalse);
+        expect(window.panelStateUpdates.last.state, OrbPreviewState.idle);
+        expect(window.panelStateUpdates.last.messages, isEmpty);
+
+        unawaited(streamCtrl.close());
       },
     );
   });

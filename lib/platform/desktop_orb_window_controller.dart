@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../contracts/orb_window_controller.dart';
 import '../models/message_models.dart';
+import '../models/orb_error.dart';
 
 /// Desktop (macOS & Windows) [OrbWindowController] backed by a [MethodChannel].
 class DesktopOrbWindowController implements OrbWindowController {
@@ -40,6 +41,9 @@ class DesktopOrbWindowController implements OrbWindowController {
 
   @override
   bool get usesNativeToastOverlay => _usesNativeToastOverlay;
+
+  @override
+  bool get usesNativePanelOverlay => false;
 
   @override
   bool get keepsBackgroundStreamWhenPaused => false;
@@ -118,6 +122,19 @@ class DesktopOrbWindowController implements OrbWindowController {
   Future<void> hideToastStack() async {
     await _channel.invokeMethod<void>('hideToastStack');
   }
+
+  @override
+  Future<void> updatePanelState({
+    required OrbPreviewState state,
+    required List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout = ChatListLayout.standard,
+    bool isPinned = true,
+    bool toastNotificationsEnabled = true,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  }) async {}
 
   @override
   Future<void> setUnreadCount(int count) async {}
@@ -204,6 +221,13 @@ class DesktopOrbWindowController implements OrbWindowController {
   @override
   Stream<ChatListLayout> get onToastLayoutToggled =>
       _toastLayoutToggledController.stream;
+
+  @override
+  Stream<bool> get onPanelPinnedToggled => const Stream<bool>.empty();
+
+  @override
+  Stream<ChatListLayout> get onChatListLayoutToggled =>
+      const Stream<ChatListLayout>.empty();
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
     if (_disposed) {

@@ -18,11 +18,19 @@ void main() {
   late List<MethodCall> recordedCalls;
   late bool mockOverlayPermission;
   late bool returnNullPermission;
+  late bool mockNotificationPermission;
+  late bool mockRequestNotificationPermissionResult;
+  late bool mockIgnoringBatteryOptimizations;
+  late bool returnNullAndroidPermissionBool;
 
   setUp(() {
     recordedCalls = <MethodCall>[];
     mockOverlayPermission = true;
     returnNullPermission = false;
+    mockNotificationPermission = true;
+    mockRequestNotificationPermissionResult = true;
+    mockIgnoringBatteryOptimizations = false;
+    returnNullAndroidPermissionBool = false;
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -30,7 +38,21 @@ void main() {
       switch (call.method) {
         case 'hasOverlayPermission':
           return returnNullPermission ? null : mockOverlayPermission;
+        case 'hasNotificationPermission':
+          return returnNullAndroidPermissionBool
+              ? null
+              : mockNotificationPermission;
+        case 'requestNotificationPermission':
+          return returnNullAndroidPermissionBool
+              ? null
+              : mockRequestNotificationPermissionResult;
+        case 'isIgnoringBatteryOptimizations':
+          return returnNullAndroidPermissionBool
+              ? null
+              : mockIgnoringBatteryOptimizations;
         case 'openOverlayPermissionSettings':
+        case 'openBatteryOptimizationSettings':
+        case 'openAppDetailsSettings':
         case 'showCollapsedOrb':
           return null;
         case 'expandPanel':
@@ -404,5 +426,53 @@ void main() {
       await subLock.cancel();
       await subDismiss.cancel();
     });
+
+    test(
+      'forwards notification permission, battery optimization, and app details settings calls',
+      () async {
+        final controller = AndroidOrbWindowController();
+        addTearDown(controller.dispose);
+
+        mockNotificationPermission = false;
+        expect(await controller.hasNotificationPermission(), isFalse);
+        mockNotificationPermission = true;
+        expect(await controller.hasNotificationPermission(), isTrue);
+
+        mockRequestNotificationPermissionResult = false;
+        expect(await controller.requestNotificationPermission(), isFalse);
+        mockRequestNotificationPermissionResult = true;
+        expect(await controller.requestNotificationPermission(), isTrue);
+
+        mockIgnoringBatteryOptimizations = false;
+        expect(await controller.isIgnoringBatteryOptimizations(), isFalse);
+        mockIgnoringBatteryOptimizations = true;
+        expect(await controller.isIgnoringBatteryOptimizations(), isTrue);
+
+        returnNullAndroidPermissionBool = true;
+        expect(await controller.hasNotificationPermission(), isFalse);
+        expect(await controller.requestNotificationPermission(), isFalse);
+        expect(await controller.isIgnoringBatteryOptimizations(), isFalse);
+
+        await controller.openBatteryOptimizationSettings();
+        await controller.openAppDetailsSettings();
+
+        expect(
+          recordedCalls.map((MethodCall c) => c.method).toList(),
+          <String>[
+            'hasNotificationPermission',
+            'hasNotificationPermission',
+            'requestNotificationPermission',
+            'requestNotificationPermission',
+            'isIgnoringBatteryOptimizations',
+            'isIgnoringBatteryOptimizations',
+            'hasNotificationPermission',
+            'requestNotificationPermission',
+            'isIgnoringBatteryOptimizations',
+            'openBatteryOptimizationSettings',
+            'openAppDetailsSettings',
+          ],
+        );
+      },
+    );
   });
 }

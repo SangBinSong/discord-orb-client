@@ -72,6 +72,37 @@ class AndroidOrbWindowController implements OrbWindowController {
   }
 
   @override
+  Future<bool> hasNotificationPermission() async {
+    final granted =
+        await _channel.invokeMethod<bool>('hasNotificationPermission');
+    return granted ?? false;
+  }
+
+  @override
+  Future<bool> requestNotificationPermission() async {
+    final granted =
+        await _channel.invokeMethod<bool>('requestNotificationPermission');
+    return granted ?? false;
+  }
+
+  @override
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    final ignoring =
+        await _channel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+    return ignoring ?? false;
+  }
+
+  @override
+  Future<void> openBatteryOptimizationSettings() {
+    return _channel.invokeMethod<void>('openBatteryOptimizationSettings');
+  }
+
+  @override
+  Future<void> openAppDetailsSettings() {
+    return _channel.invokeMethod<void>('openAppDetailsSettings');
+  }
+
+  @override
   Future<void> showCollapsedOrb() async {
     await _channel.invokeMethod<void>('showCollapsedOrb');
     _overlayActive = true;

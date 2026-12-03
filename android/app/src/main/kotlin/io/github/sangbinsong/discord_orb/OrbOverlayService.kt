@@ -2395,6 +2395,18 @@ class OrbOverlayService : Service() {
             }
         }
 
+        fun refreshForegroundNotification() {
+            if (!isRunning) return
+            val service = activeInstance ?: return
+            runOnMain {
+                if (activeInstance === service && !service.isStopping && isRunning && service.foregroundStarted) {
+                    service.createNotificationChannelIfNeeded()
+                    val manager = service.getSystemService(NotificationManager::class.java)
+                    manager?.notify(NOTIFICATION_ID, service.buildNotification())
+                }
+            }
+        }
+
         fun setPanelPinned(pinned: Boolean) {
             syncedPanelPinned = pinned
             val service = activeInstance ?: return

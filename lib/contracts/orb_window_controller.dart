@@ -47,6 +47,11 @@ abstract interface class OrbWindowController {
   bool get keepsBackgroundStreamWhenPaused => false;
   Future<bool> hasOverlayPermission();
   Future<void> openOverlayPermissionSettings();
+  Future<bool> hasNotificationPermission();
+  Future<bool> requestNotificationPermission();
+  Future<bool> isIgnoringBatteryOptimizations();
+  Future<void> openBatteryOptimizationSettings();
+  Future<void> openAppDetailsSettings();
   Future<void> showCollapsedOrb();
   Future<OrbPanelExpandDirection> expandPanel(Size size);
   Future<OrbPanelExpandDirection> showToastOverlay(Size size);
@@ -144,6 +149,21 @@ class NoopOrbWindowController implements OrbWindowController {
 
   @override
   Future<void> openOverlayPermissionSettings() async {}
+
+  @override
+  Future<bool> hasNotificationPermission() async => true;
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  Future<bool> isIgnoringBatteryOptimizations() async => true;
+
+  @override
+  Future<void> openBatteryOptimizationSettings() async {}
+
+  @override
+  Future<void> openAppDetailsSettings() async {}
 
   @override
   Future<void> showCollapsedOrb() async {}

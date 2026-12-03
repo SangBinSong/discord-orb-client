@@ -61,6 +61,21 @@ class DesktopOrbWindowController implements OrbWindowController {
   }
 
   @override
+  Future<bool> hasNotificationPermission() async => true;
+
+  @override
+  Future<bool> requestNotificationPermission() async => true;
+
+  @override
+  Future<bool> isIgnoringBatteryOptimizations() async => true;
+
+  @override
+  Future<void> openBatteryOptimizationSettings() async {}
+
+  @override
+  Future<void> openAppDetailsSettings() async {}
+
+  @override
   Future<void> showCollapsedOrb() async {
     await _channel.invokeMethod<void>('showCollapsedOrb');
   }

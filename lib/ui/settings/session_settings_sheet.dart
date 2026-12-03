@@ -6,6 +6,54 @@ import '../../models/channel_models.dart';
 import '../../models/message_models.dart';
 import '../../models/orb_error.dart';
 
+/// Snapshot of Android overlay, notification, and battery optimization state.
+class AndroidSystemPermissions {
+  const AndroidSystemPermissions({
+    required this.overlayGranted,
+    required this.notificationsGranted,
+    required this.ignoringBatteryOptimizations,
+  });
+
+  static const AndroidSystemPermissions allGranted = AndroidSystemPermissions(
+    overlayGranted: true,
+    notificationsGranted: true,
+    ignoringBatteryOptimizations: true,
+  );
+
+  final bool overlayGranted;
+  final bool notificationsGranted;
+  final bool ignoringBatteryOptimizations;
+
+  AndroidSystemPermissions copyWith({
+    bool? overlayGranted,
+    bool? notificationsGranted,
+    bool? ignoringBatteryOptimizations,
+  }) {
+    return AndroidSystemPermissions(
+      overlayGranted: overlayGranted ?? this.overlayGranted,
+      notificationsGranted: notificationsGranted ?? this.notificationsGranted,
+      ignoringBatteryOptimizations:
+          ignoringBatteryOptimizations ?? this.ignoringBatteryOptimizations,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        other is AndroidSystemPermissions &&
+            other.overlayGranted == overlayGranted &&
+            other.notificationsGranted == notificationsGranted &&
+            other.ignoringBatteryOptimizations == ignoringBatteryOptimizations;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        overlayGranted,
+        notificationsGranted,
+        ignoringBatteryOptimizations,
+      );
+}
+
 /// Bottom sheet displaying current session details and session management actions.
 class SessionSettingsSheet extends StatefulWidget {
   const SessionSettingsSheet({
@@ -29,6 +77,11 @@ class SessionSettingsSheet extends StatefulWidget {
     this.onOrbSizeChanged,
     this.toastFontScale = DeviceIdentityStore.defaultToastFontScale,
     this.onToastFontScaleChanged,
+    this.androidPermissions,
+    this.onOpenOverlaySettings,
+    this.onRequestNotificationPermission,
+    this.onOpenBatterySettings,
+    this.onOpenAppInfo,
     this.onQuitApp,
   });
 
@@ -48,6 +101,15 @@ class SessionSettingsSheet extends StatefulWidget {
   static const Key toastFontScaleSelectorKey =
       Key('settings_toast_font_scale_selector');
   static const Key quitAppButtonKey = Key('settings_quit_app_button');
+  static const Key androidPermissionsSectionKey =
+      Key('settings_android_permissions_section');
+  static const Key overlaySettingsButtonKey =
+      Key('settings_overlay_permissions_button');
+  static const Key notificationPermissionButtonKey =
+      Key('settings_notification_permission_button');
+  static const Key batterySettingsButtonKey =
+      Key('settings_battery_settings_button');
+  static const Key appInfoButtonKey = Key('settings_app_info_button');
   static Key maxToastCountOptionKey(int count) =>
       Key('settings_max_toast_count_$count');
   static Key orbSizeOptionKey(OrbSizePreset preset) =>
@@ -71,6 +133,11 @@ class SessionSettingsSheet extends StatefulWidget {
   final ValueChanged<double>? onOrbSizeChanged;
   final double toastFontScale;
   final ValueChanged<double>? onToastFontScaleChanged;
+  final AndroidSystemPermissions? androidPermissions;
+  final VoidCallback? onOpenOverlaySettings;
+  final VoidCallback? onRequestNotificationPermission;
+  final VoidCallback? onOpenBatterySettings;
+  final VoidCallback? onOpenAppInfo;
   final VoidCallback onReselectChannel;
   final VoidCallback onSignedOut;
   final VoidCallback onBackendChanged;
@@ -558,6 +625,18 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
                 ),
               ),
             ],
+            if (widget.androidPermissions != null) ...<Widget>[
+              const SizedBox(height: 8),
+              _AndroidPermissionsSection(
+                permissions: widget.androidPermissions!,
+                enabled: !_isBusy,
+                onOpenOverlaySettings: widget.onOpenOverlaySettings,
+                onRequestNotificationPermission:
+                    widget.onRequestNotificationPermission,
+                onOpenBatterySettings: widget.onOpenBatterySettings,
+                onOpenAppInfo: widget.onOpenAppInfo,
+              ),
+            ],
             if (_errorMessage != null) ...<Widget>[
               const SizedBox(height: 8),
               Container(
@@ -642,6 +721,189 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AndroidPermissionsSection extends StatelessWidget {
+  const _AndroidPermissionsSection({
+    required this.permissions,
+    required this.enabled,
+    this.onOpenOverlaySettings,
+    this.onRequestNotificationPermission,
+    this.onOpenBatterySettings,
+    this.onOpenAppInfo,
+  });
+
+  final AndroidSystemPermissions permissions;
+  final bool enabled;
+  final VoidCallback? onOpenOverlaySettings;
+  final VoidCallback? onRequestNotificationPermission;
+  final VoidCallback? onOpenBatterySettings;
+  final VoidCallback? onOpenAppInfo;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Container(
+      key: SessionSettingsSheet.androidPermissionsSectionKey,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            'Android Overlay & Background',
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 6),
+          _PermissionStatusRow(
+            icon: Icons.layers_outlined,
+            label: 'Display over other apps',
+            statusLabel: permissions.overlayGranted ? 'Allowed' : 'Required',
+            isHealthy: permissions.overlayGranted,
+            actionKey: SessionSettingsSheet.overlaySettingsButtonKey,
+            actionLabel: 'Overlay Settings',
+            onAction: enabled ? onOpenOverlaySettings : null,
+          ),
+          const SizedBox(height: 4),
+          _PermissionStatusRow(
+            icon: Icons.notifications_outlined,
+            label: 'Notifications',
+            statusLabel:
+                permissions.notificationsGranted ? 'Allowed' : 'Denied',
+            isHealthy: permissions.notificationsGranted,
+            actionKey: SessionSettingsSheet.notificationPermissionButtonKey,
+            actionLabel: 'Allow',
+            onAction: enabled && !permissions.notificationsGranted
+                ? onRequestNotificationPermission
+                : null,
+          ),
+          const SizedBox(height: 4),
+          _PermissionStatusRow(
+            icon: Icons.battery_saver_outlined,
+            label: 'Battery optimization',
+            statusLabel: permissions.ignoringBatteryOptimizations
+                ? 'Unrestricted'
+                : 'Optimized',
+            isHealthy: permissions.ignoringBatteryOptimizations,
+            actionKey: SessionSettingsSheet.batterySettingsButtonKey,
+            actionLabel: 'Battery Settings',
+            onAction: enabled ? onOpenBatterySettings : null,
+          ),
+          if (onOpenAppInfo != null) ...<Widget>[
+            const SizedBox(height: 6),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                key: SessionSettingsSheet.appInfoButtonKey,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  minimumSize: const Size(0, 28),
+                ),
+                onPressed: enabled ? onOpenAppInfo : null,
+                icon: const Icon(Icons.info_outline, size: 16),
+                label: const Text('App Info'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _PermissionStatusRow extends StatelessWidget {
+  const _PermissionStatusRow({
+    required this.icon,
+    required this.label,
+    required this.statusLabel,
+    required this.isHealthy,
+    required this.actionKey,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  final IconData icon;
+  final String label;
+  final String statusLabel;
+  final bool isHealthy;
+  final Key actionKey;
+  final String actionLabel;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final badgeBg = isHealthy
+        ? colorScheme.primaryContainer.withValues(alpha: 0.7)
+        : colorScheme.errorContainer.withValues(alpha: 0.85);
+    final badgeFg =
+        isHealthy ? colorScheme.onPrimaryContainer : colorScheme.onErrorContainer;
+
+    return Row(
+      children: <Widget>[
+        Icon(icon, size: 16, color: colorScheme.primary),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 2),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: badgeFg,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (onAction != null) ...<Widget>[
+          const SizedBox(width: 6),
+          OutlinedButton(
+            key: actionKey,
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: const Size(0, 28),
+            ),
+            onPressed: onAction,
+            child: Text(
+              actionLabel,
+              style: theme.textTheme.labelSmall,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

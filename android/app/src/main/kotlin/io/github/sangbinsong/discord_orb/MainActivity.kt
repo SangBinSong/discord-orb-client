@@ -24,6 +24,21 @@ class MainActivity : FlutterActivity() {
     private var pendingInitialAuthLink: String? = null
     private var screenOffReceiver: BroadcastReceiver? = null
 
+    override fun onResume() {
+        super.onResume()
+        if (OrbOverlayService.isRunning && !OrbOverlayService.hasOverlayPermission(this)) {
+            OrbOverlayBridge.notifyLockOrSleep()
+            OrbOverlayService.hideOrb(this)
+        }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing && OrbOverlayService.isRunning) {
+            OrbOverlayService.hideOrb(this)
+        }
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingInitialAuthLink = extractAuthCallbackUri(intent)
@@ -126,6 +141,50 @@ class MainActivity : FlutterActivity() {
                 OrbOverlayService.expandPanel(this, widthDp, heightDp)
                 result.success(null)
             }
+            "showToastOverlay" -> {
+                if (!OrbOverlayService.hasOverlayPermission(this)) {
+                    if (OrbOverlayService.isRunning) {
+                        OrbOverlayBridge.notifyLockOrSleep()
+                        OrbOverlayService.hideOrb(this)
+                    }
+                    result.error("OVERLAY_UNAVAILABLE", "Overlay permission revoked.", null)
+                    return
+                }
+                if (!OrbOverlayService.isRunning) {
+                    result.error("OVERLAY_UNAVAILABLE", "Overlay service is not active.", null)
+                    return
+                }
+                val width = call.argument<Number>("width")?.toDouble() ?: 288.0
+                val height = call.argument<Number>("height")?.toDouble() ?: 120.0
+                result.success(OrbOverlayService.showToastOverlay(this, width, height))
+            }
+            "updateToastStack" -> {
+                if (!OrbOverlayService.hasOverlayPermission(this)) {
+                    if (OrbOverlayService.isRunning) {
+                        OrbOverlayBridge.notifyLockOrSleep()
+                        OrbOverlayService.hideOrb(this)
+                    }
+                } else if (OrbOverlayService.isRunning) {
+                    OrbOverlayService.updateToastStack(call.arguments as? Map<*, *>)
+                }
+                result.success(null)
+            }
+            "hideToastStack" -> {
+                OrbOverlayService.hideToastStack()
+                result.success(null)
+            }
+            "setUnreadCount" -> {
+                if (!OrbOverlayService.hasOverlayPermission(this)) {
+                    if (OrbOverlayService.isRunning) {
+                        OrbOverlayBridge.notifyLockOrSleep()
+                        OrbOverlayService.hideOrb(this)
+                    }
+                } else if (OrbOverlayService.isRunning) {
+                    val count = (call.arguments as? Number)?.toInt() ?: 0
+                    OrbOverlayService.setUnreadCount(count)
+                }
+                result.success(null)
+            }
             "collapsePanel" -> {
                 OrbOverlayService.collapsePanel(this)
                 result.success(null)
@@ -133,6 +192,11 @@ class MainActivity : FlutterActivity() {
             "hideOrb" -> {
                 OrbOverlayService.hideOrb(this)
                 result.success(null)
+            }
+            "quitApp" -> {
+                OrbOverlayService.hideOrb(this)
+                result.success(null)
+                finishAndRemoveTask()
             }
             else -> result.notImplemented()
         }

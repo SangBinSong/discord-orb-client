@@ -32,6 +32,12 @@ void main() {
         case 'openOverlayPermissionSettings':
         case 'showCollapsedOrb':
         case 'expandPanel':
+          return null;
+        case 'showToastOverlay':
+          return 'above';
+        case 'updateToastStack':
+        case 'hideToastStack':
+        case 'setUnreadCount':
         case 'collapsePanel':
         case 'hideOrb':
         case 'quitApp':
@@ -65,7 +71,7 @@ void main() {
       addTearDown(controller.dispose);
 
       expect(controller.usesNativeWindowDrag, isFalse);
-      expect(controller.usesNativeToastOverlay, isFalse);
+      expect(controller.usesNativeToastOverlay, isTrue);
       mockOverlayPermission = true;
       expect(await controller.hasOverlayPermission(), isTrue);
 
@@ -77,10 +83,11 @@ void main() {
 
       await controller.openOverlayPermissionSettings();
       await controller.showCollapsedOrb();
+      expect(controller.keepsBackgroundStreamWhenPaused, isTrue);
       await controller.expandPanel(const Size(340, 460));
       expect(
         await controller.showToastOverlay(const Size(300, 168)),
-        OrbPanelExpandDirection.below,
+        OrbPanelExpandDirection.above,
       );
       await controller.updateToastStack(
         messages: const <ChannelMessagePreview>[],
@@ -89,6 +96,7 @@ void main() {
       await controller.hideToastStack();
       await controller.collapsePanel();
       await controller.hideOrb();
+      expect(controller.keepsBackgroundStreamWhenPaused, isFalse);
       await controller.setPanelPinned(false);
       expect(controller.isPanelPinned, isFalse);
       await controller.setPanelPinned(true);
@@ -116,6 +124,9 @@ void main() {
           'openOverlayPermissionSettings',
           'showCollapsedOrb',
           'expandPanel',
+          'showToastOverlay',
+          'updateToastStack',
+          'hideToastStack',
           'collapsePanel',
           'hideOrb',
           'quitApp',
@@ -125,6 +136,61 @@ void main() {
         recordedCalls[5].arguments,
         <String, double>{'width': 340.0, 'height': 460.0},
       );
+    });
+
+    test('forwards toast stack data and reports native toast interactions', () async {
+      final controller = AndroidOrbWindowController();
+      addTearDown(controller.dispose);
+      final tapped = controller.onToastTapped.first;
+      final dismissed = controller.onToastDismissed.first;
+      final message = ChannelMessagePreview(
+        id: 'm1',
+        authorName: 'Alice',
+        timestamp: DateTime.utc(2026, 12, 3),
+        content: 'hello',
+      );
+
+      expect(await controller.showToastOverlay(const Size(288, 120)),
+          OrbPanelExpandDirection.above);
+      await controller.updateToastStack(
+        messages: <ChannelMessagePreview>[message],
+        maxVisibleCount: 2,
+        channelName: 'general',
+        compact: true,
+      );
+      await simulateNativeCall('onToastTapped');
+      await simulateNativeCall('onToastDismissed', 'm1');
+      await controller.hideToastStack();
+      await controller.setUnreadCount(3);
+
+      expect(recordedCalls.map((call) => call.method), <String>[
+        'showToastOverlay', 'updateToastStack', 'hideToastStack', 'setUnreadCount'
+      ]);
+      expect(recordedCalls[1].arguments, <String, Object?>{
+        'messages': <Map<String, Object?>>[message.toJson()],
+        'maxVisibleCount': 2,
+        'channelName': 'general',
+        'compact': true,
+      });
+      expect(recordedCalls.last.arguments, 3);
+      await tapped;
+      expect(await dismissed, 'm1');
+
+      final dismissedMap = controller.onToastDismissed.first;
+      await simulateNativeCall(
+        'onToastDismissed',
+        <String, Object?>{'messageId': 'm2'},
+      );
+      expect(await dismissedMap, 'm2');
+
+      await controller.setUnreadCount(-4);
+      expect(recordedCalls.last.method, 'setUnreadCount');
+      expect(recordedCalls.last.arguments, 0);
+
+      await controller.showCollapsedOrb();
+      expect(controller.keepsBackgroundStreamWhenPaused, isTrue);
+      await simulateNativeCall('onLockOrSleep');
+      expect(controller.keepsBackgroundStreamWhenPaused, isFalse);
     });
 
     test('rejects non-positive or non-finite expandPanel sizes', () async {

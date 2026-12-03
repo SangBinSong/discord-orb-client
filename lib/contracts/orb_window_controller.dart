@@ -40,6 +40,8 @@ enum PanelResizeEdge {
 abstract interface class OrbWindowController {
   bool get usesNativeWindowDrag => false;
   bool get usesNativeToastOverlay => false;
+
+  bool get keepsBackgroundStreamWhenPaused => false;
   Future<bool> hasOverlayPermission();
   Future<void> openOverlayPermissionSettings();
   Future<void> showCollapsedOrb();
@@ -52,6 +54,7 @@ abstract interface class OrbWindowController {
     bool compact = false,
   });
   Future<void> hideToastStack();
+  Future<void> setUnreadCount(int count);
   Future<void> collapsePanel();
   Future<void> hideOrb();
   Future<void> setPanelPinned(bool pinned);
@@ -104,6 +107,9 @@ class NoopOrbWindowController implements OrbWindowController {
   bool get usesNativeToastOverlay => false;
 
   @override
+  bool get keepsBackgroundStreamWhenPaused => false;
+
+  @override
   Future<bool> hasOverlayPermission() async => true;
 
   @override
@@ -130,6 +136,9 @@ class NoopOrbWindowController implements OrbWindowController {
 
   @override
   Future<void> hideToastStack() async {}
+
+  @override
+  Future<void> setUnreadCount(int count) async {}
 
   @override
   Future<void> collapsePanel() async {}

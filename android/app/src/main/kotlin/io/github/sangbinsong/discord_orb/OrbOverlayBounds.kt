@@ -14,6 +14,13 @@ import kotlin.math.roundToInt
 internal object OrbOverlayBounds {
     data class DisplaySize(val widthPx: Int, val heightPx: Int)
     data class OverlayRect(val x: Int, val y: Int, val widthPx: Int, val heightPx: Int)
+    data class ToastPlacement(
+        val x: Int,
+        val y: Int,
+        val widthPx: Int,
+        val heightPx: Int,
+        val direction: String,
+    )
 
     fun dpToPx(dp: Double, density: Float): Int {
         if (!dp.isFinite() || dp <= 0.0) return 1
@@ -87,6 +94,44 @@ internal object OrbOverlayBounds {
         val rawX = display.widthPx - orbSizePx - marginPx
         val rawY = (display.heightPx * 0.25).roundToInt()
         return clampCoordinates(rawX, rawY, orbSizePx, orbSizePx, display)
+    }
+
+    fun computeToastPlacement(
+        orbX: Int,
+        orbY: Int,
+        orbSizePx: Int,
+        toastWidthPx: Int,
+        toastHeightPx: Int,
+        marginPx: Int,
+        gapPx: Int,
+        display: DisplaySize,
+    ): ToastPlacement {
+        val maxWidth = (display.widthPx - marginPx * 2).coerceAtLeast(1)
+        val width = toastWidthPx.coerceIn(1, maxWidth)
+        val orbCenterX = orbX + orbSizePx / 2
+        val rawX = if (orbCenterX >= display.widthPx / 2) {
+            orbX + orbSizePx - width
+        } else {
+            orbX
+        }
+        val minX = marginPx.coerceAtMost((display.widthPx - width).coerceAtLeast(0))
+        val maxX = (display.widthPx - width - marginPx).coerceAtLeast(minX)
+        val x = rawX.coerceIn(minX, maxX)
+
+        val topLimit = marginPx
+        val bottomLimit = (display.heightPx - marginPx).coerceAtLeast(topLimit + 1)
+        val belowTop = orbY + orbSizePx + gapPx
+        val spaceBelow = (bottomLimit - belowTop).coerceAtLeast(0)
+        val aboveBottom = orbY - gapPx
+        val spaceAbove = (aboveBottom - topLimit).coerceAtLeast(0)
+
+        val placeBelow = spaceBelow >= toastHeightPx || spaceBelow >= spaceAbove
+        val direction = if (placeBelow) "below" else "above"
+        val availableHeight = (if (placeBelow) spaceBelow else spaceAbove).coerceAtLeast(1)
+        val height = toastHeightPx.coerceIn(1, availableHeight.coerceAtMost(display.heightPx))
+        val rawY = if (placeBelow) belowTop else (aboveBottom - height)
+        val y = rawY.coerceIn(topLimit, (bottomLimit - height).coerceAtLeast(topLimit))
+        return ToastPlacement(x, y, width, height, direction)
     }
 
     fun isTap(deltaX: Float, deltaY: Float, touchSlop: Int): Boolean {

@@ -147,6 +147,8 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   bool _toastNotificationsEnabled = true;
   int _maxVisibleToastCount = DeviceIdentityStore.defaultMaxVisibleToastCount;
   ChatListLayout _toastLayout = ChatListLayout.standard;
+  double _orbSize = DeviceIdentityStore.defaultOrbSize;
+  double _toastFontScale = DeviceIdentityStore.defaultToastFontScale;
   OrbPanelExpandDirection _panelExpandDirection = OrbPanelExpandDirection.below;
 
   @override
@@ -233,6 +235,8 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
         await _identityStore.readToastNotificationsEnabled();
     final storedMaxToasts = await _identityStore.readMaxVisibleToastCount();
     final storedToastLayout = await _identityStore.readToastLayout();
+    final storedOrbSize = await _identityStore.readOrbSize();
+    final storedToastFontScale = await _identityStore.readToastFontScale();
     final storedTokens = await _authRepository.loadStoredSession();
     final backendUrl = _authRepository.backendBaseUrl;
     if (!mounted) return;
@@ -241,9 +245,13 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
     _toastNotificationsEnabled = storedToastEnabled;
     _maxVisibleToastCount = storedMaxToasts;
     _toastLayout = storedToastLayout;
+    _orbSize = storedOrbSize;
+    _toastFontScale = storedToastFontScale;
     await _setPanelPinnedSafely(_panelPinned);
     await _setToastNotificationsEnabledSafely(_toastNotificationsEnabled);
     await _setToastLayoutSafely(_toastLayout);
+    await _setOrbSizeSafely(_orbSize);
+    await _setToastFontScaleSafely(_toastFontScale);
 
     if (backendUrl == null) {
       setState(() {
@@ -340,6 +348,22 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   Future<void> _setToastLayoutSafely(ChatListLayout layout) async {
     try {
       await _windowController.setToastLayout(layout);
+    } catch (_) {
+      // Ignore missing host plugin in widget tests.
+    }
+  }
+
+  Future<void> _setOrbSizeSafely(double size) async {
+    try {
+      await _windowController.setOrbSize(size);
+    } catch (_) {
+      // Ignore missing host plugin in widget tests.
+    }
+  }
+
+  Future<void> _setToastFontScaleSafely(double scale) async {
+    try {
+      await _windowController.setToastFontScale(scale);
     } catch (_) {
       // Ignore missing host plugin in widget tests.
     }
@@ -495,6 +519,28 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
     unawaited(_identityStore.saveToastLayout(next));
   }
 
+  void _handleOrbSizeChanged(double next) {
+    final clamped = DeviceIdentityStore.clampOrbSize(next);
+    if (_orbSize != clamped) {
+      setState(() {
+        _orbSize = clamped;
+      });
+    }
+    unawaited(_setOrbSizeSafely(clamped));
+    unawaited(_identityStore.saveOrbSize(clamped));
+  }
+
+  void _handleToastFontScaleChanged(double next) {
+    final clamped = DeviceIdentityStore.clampToastFontScale(next);
+    if (_toastFontScale != clamped) {
+      setState(() {
+        _toastFontScale = clamped;
+      });
+    }
+    unawaited(_setToastFontScaleSafely(clamped));
+    unawaited(_identityStore.saveToastFontScale(clamped));
+  }
+
   void _handleExpandDirectionChanged(OrbPanelExpandDirection direction) {
     if (_panelExpandDirection != direction) {
       setState(() {
@@ -521,6 +567,10 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
           onMaxVisibleToastCountChanged: _handleMaxVisibleToastCountChanged,
           toastLayout: _toastLayout,
           onToastLayoutChanged: _handleToastLayoutChanged,
+          orbSize: _orbSize,
+          onOrbSizeChanged: _handleOrbSizeChanged,
+          toastFontScale: _toastFontScale,
+          onToastFontScaleChanged: _handleToastFontScaleChanged,
           onReselectChannel: () {
             Navigator.of(modalContext).pop();
             unawaited(_handleReselectChannel());
@@ -679,6 +729,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
                             channelName: channel?.channelName,
                             guildName: channel?.guildName,
                             guildIconUrl: channel?.guildIconUrl,
+                            orbSize: Size.square(_orbSize),
                             chatListLayout: _chatListLayout,
                             onChatListLayoutChanged:
                                 _handleChatListLayoutChanged,
@@ -693,6 +744,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
                                 _handleMaxVisibleToastCountChanged,
                             toastLayout: _toastLayout,
                             onToastLayoutChanged: _handleToastLayoutChanged,
+                            toastFontScale: _toastFontScale,
                             onExpandDirectionChanged:
                                 _handleExpandDirectionChanged,
                             onReauthenticate: () =>

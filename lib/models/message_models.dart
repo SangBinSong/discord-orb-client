@@ -15,6 +15,88 @@ enum ChatListLayout {
   }
 }
 
+/// Collapsed floating orb diameter presets (logical px / dp).
+enum OrbSizePreset {
+  small(44.0, 'S'),
+  medium(56.0, 'M'),
+  large(68.0, 'L'),
+  extraLarge(80.0, 'XL');
+
+  const OrbSizePreset(this.diameter, this.shortLabel);
+
+  final double diameter;
+  final String shortLabel;
+
+  String get storageValue => name;
+
+  static OrbSizePreset fromDiameter(double value) {
+    if (!value.isFinite) return OrbSizePreset.medium;
+    var closest = OrbSizePreset.medium;
+    var bestDiff = double.infinity;
+    for (final preset in values) {
+      final diff = (preset.diameter - value).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        closest = preset;
+      }
+    }
+    return closest;
+  }
+
+  static OrbSizePreset? tryFromStorageName(String? raw) {
+    final trimmed = raw?.trim().toLowerCase();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    for (final preset in values) {
+      if (preset.name.toLowerCase() == trimmed ||
+          preset.shortLabel.toLowerCase() == trimmed) {
+        return preset;
+      }
+    }
+    return null;
+  }
+}
+
+/// Text scale presets for collapsed-orb message toast popups.
+enum ToastFontScalePreset {
+  small(0.85, 'S'),
+  medium(1.0, 'M'),
+  large(1.15, 'L'),
+  extraLarge(1.30, 'XL');
+
+  const ToastFontScalePreset(this.scale, this.shortLabel);
+
+  final double scale;
+  final String shortLabel;
+
+  String get storageValue => name;
+
+  static ToastFontScalePreset fromScale(double value) {
+    if (!value.isFinite) return ToastFontScalePreset.medium;
+    var closest = ToastFontScalePreset.medium;
+    var bestDiff = double.infinity;
+    for (final preset in values) {
+      final diff = (preset.scale - value).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        closest = preset;
+      }
+    }
+    return closest;
+  }
+
+  static ToastFontScalePreset? tryFromStorageName(String? raw) {
+    final trimmed = raw?.trim().toLowerCase();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    for (final preset in values) {
+      if (preset.name.toLowerCase() == trimmed ||
+          preset.shortLabel.toLowerCase() == trimmed) {
+        return preset;
+      }
+    }
+    return null;
+  }
+}
+
 /// Text-only message preview item displayed inside the Discord Orb panel.
 class ChannelMessagePreview {
   const ChannelMessagePreview({

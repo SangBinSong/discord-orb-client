@@ -85,6 +85,7 @@ class OrbOverlayService : Service() {
         val maxVisibleCount: Int,
         val channelName: String?,
         val compact: Boolean,
+        val fontScale: Double,
     )
 
     private data class PanelMessageItem(
@@ -364,7 +365,7 @@ class OrbOverlayService : Service() {
         val orbView = AuroraOrbView(
             context = this,
             sphereDiameterPx = OrbOverlayBounds.dpToPx(
-                DEFAULT_ORB_SPHERE_DP,
+                syncedOrbSizeDp,
                 resources.displayMetrics.density,
             ).toFloat(),
         )
@@ -405,6 +406,7 @@ class OrbOverlayService : Service() {
             }
             visibility = View.GONE
         }
+        val badgeMarginPx = dp(OrbOverlayBounds.badgeMarginDp(syncedOrbSizeDp))
         container.addView(
             badge,
             FrameLayout.LayoutParams(
@@ -412,8 +414,8 @@ class OrbOverlayService : Service() {
                 dp(20),
                 Gravity.TOP or Gravity.END,
             ).apply {
-                topMargin = dp(4)
-                rightMargin = dp(4)
+                topMargin = badgeMarginPx
+                rightMargin = badgeMarginPx
             },
         )
 
@@ -606,7 +608,7 @@ class OrbOverlayService : Service() {
         val deckTargetIndex = if (isAbove) 0 else orderedVisible.lastIndex
 
         if (isAbove && overflow > 0) {
-            root.addView(buildOverflowBadgeRow(overflow, isAbove = true))
+            root.addView(buildOverflowBadgeRow(overflow, isAbove = true, fontScale = payload.fontScale))
         }
 
         for (i in orderedVisible.indices) {
@@ -615,6 +617,7 @@ class OrbOverlayService : Service() {
                 item = item,
                 channelName = payload.channelName,
                 compact = payload.compact,
+                fontScale = payload.fontScale,
             )
             val wrapped: View = if (overflow > 0 && i == deckTargetIndex) {
                 wrapWithOverflowDeck(
@@ -622,6 +625,7 @@ class OrbOverlayService : Service() {
                     overflowCount = overflow,
                     isAbove = isAbove,
                     compact = payload.compact,
+                    fontScale = payload.fontScale,
                 )
             } else {
                 cardView
@@ -636,7 +640,7 @@ class OrbOverlayService : Service() {
         }
 
         if (!isAbove && overflow > 0) {
-            root.addView(buildOverflowBadgeRow(overflow, isAbove = false))
+            root.addView(buildOverflowBadgeRow(overflow, isAbove = false, fontScale = payload.fontScale))
         }
     }
 
@@ -644,16 +648,19 @@ class OrbOverlayService : Service() {
         item: ToastMessageItem,
         channelName: String?,
         compact: Boolean,
+        fontScale: Double,
     ): View {
+        val scale = OrbOverlayBounds.clampToastFontScale(fontScale).toFloat()
         val radius = dp(if (compact) 11 else 14).toFloat()
+        val verticalPad = dp(((if (compact) 6f else 9f) * scale).roundToInt().coerceAtLeast(4))
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(
                 dp(if (compact) 8 else 10),
-                dp(if (compact) 6 else 9),
+                verticalPad,
                 dp(if (compact) 6 else 8),
-                dp(if (compact) 6 else 9),
+                verticalPad,
             )
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -681,16 +688,16 @@ class OrbOverlayService : Service() {
                 text = item.authorName
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                textSize = 12f
+                textSize = 12f * scale
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#A5B0FF"))
-                maxWidth = dp(82)
+                maxWidth = dp((82f * scale).roundToInt().coerceIn(72, 112))
             }
             val bodyView = TextView(this).apply {
                 text = normalizedContent
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                textSize = 12f
+                textSize = 12f * scale
                 setTextColor(Color.parseColor("#F2F3F5"))
             }
             card.addView(
@@ -717,7 +724,7 @@ class OrbOverlayService : Service() {
                 text = headerText
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                textSize = 12f
+                textSize = 12f * scale
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#A5B0FF"))
             }
@@ -725,7 +732,7 @@ class OrbOverlayService : Service() {
                 text = item.content.trim()
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-                textSize = 13f
+                textSize = 13f * scale
                 setTextColor(Color.parseColor("#F2F3F5"))
                 setPadding(0, dp(2), 0, 0)
             }
@@ -739,7 +746,7 @@ class OrbOverlayService : Service() {
 
         val dismissBtn = TextView(this).apply {
             text = "×"
-            textSize = if (compact) 14f else 15f
+            textSize = (if (compact) 14f else 15f) * scale.coerceIn(0.9f, 1.15f)
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#B5BAC1"))
             contentDescription = "Dismiss toast ${item.id}"
@@ -760,11 +767,13 @@ class OrbOverlayService : Service() {
         overflowCount: Int,
         isAbove: Boolean,
         compact: Boolean,
+        fontScale: Double,
     ): View {
+        val scale = OrbOverlayBounds.clampToastFontScale(fontScale).toFloat()
         val layerCount = minOf(overflowCount, MAX_OVERFLOW_LAYERS)
         val totalPeekPx = dp(layerCount * OVERFLOW_STEP_DP)
         val radius = dp(if (compact) 11 else 14).toFloat()
-        val backHeightPx = dp(if (compact) 28 else 42)
+        val backHeightPx = dp(((if (compact) 28f else 42f) * scale).roundToInt().coerceAtLeast(24))
         val layerColors = intArrayOf(
             Color.parseColor("#23252B"),
             Color.parseColor("#1D1F24"),
@@ -815,17 +824,24 @@ class OrbOverlayService : Service() {
         return shell
     }
 
-    private fun buildOverflowBadgeRow(overflowCount: Int, isAbove: Boolean): View {
+    private fun buildOverflowBadgeRow(
+        overflowCount: Int,
+        isAbove: Boolean,
+        fontScale: Double,
+    ): View {
+        val scale = OrbOverlayBounds.clampToastFontScale(fontScale).toFloat()
         val row = FrameLayout(this)
+        val padH = dp((9f * scale).roundToInt().coerceAtLeast(7))
+        val padV = dp((3f * scale).roundToInt().coerceAtLeast(2))
         val pill = TextView(this).apply {
             text = "+$overflowCount more"
-            textSize = 11f
+            textSize = 11f * scale
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(dp(9), dp(3), dp(9), dp(3))
+            setPadding(padH, padV, padH, padV)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp((12f * scale).roundToInt().coerceAtLeast(10)).toFloat()
                 setColor(Color.parseColor("#5865F2"))
             }
             contentDescription = "+$overflowCount more"
@@ -1062,6 +1078,27 @@ class OrbOverlayService : Service() {
             )
         }
         return row
+    }
+
+    private fun repositionQuickMenuWindow() {
+        val wm = windowManager ?: return
+        val menu = quickMenuContainer ?: return
+        val params = quickMenuLayoutParams ?: return
+        if (menu.parent == null || isExpanded || isStopping || !isRunning) return
+        val display = OrbOverlayBounds.currentDisplaySize(this, wm)
+        val (menuX, menuY) = OrbOverlayBounds.computeQuickMenuPlacement(
+            orbX = collapsedX,
+            orbY = collapsedY,
+            orbSizePx = orbWindowSizePx(),
+            menuWidthPx = params.width,
+            menuHeightPx = params.height,
+            marginPx = dp(12),
+            gapPx = dp(8),
+            display = display,
+        )
+        params.x = menuX
+        params.y = menuY
+        wm.updateViewLayout(menu, params)
     }
 
     private fun removeQuickMenuWindow() {
@@ -2090,8 +2127,74 @@ class OrbOverlayService : Service() {
         }
     }
 
+    private fun applyOrbSizeInternal(sizeDp: Double) {
+        val clamped = OrbOverlayBounds.clampOrbSizeDp(sizeDp)
+        syncedOrbSizeDp = clamped
+        val density = resources.displayMetrics.density
+        val spherePx = OrbOverlayBounds.dpToPx(clamped, density).toFloat()
+        collapsedOrbView?.setSphereDiameterPx(spherePx)
+
+        unreadBadgeView?.let { badge ->
+            val lp = badge.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null) {
+                val marginPx = dp(OrbOverlayBounds.badgeMarginDp(clamped))
+                lp.topMargin = marginPx
+                lp.rightMargin = marginPx
+                badge.layoutParams = lp
+            }
+        }
+
+        val wm = windowManager ?: return
+        val container = overlayContainer ?: return
+        val params = layoutParams ?: return
+        val display = OrbOverlayBounds.currentDisplaySize(this, wm)
+        val newWindowPx = orbWindowSizePx()
+
+        if (!isExpanded) {
+            val oldWidth = params.width
+            val oldHeight = params.height
+            val desiredX = params.x - (newWindowPx - oldWidth) / 2
+            val desiredY = params.y - (newWindowPx - oldHeight) / 2
+            val rect = OrbOverlayBounds.clampRect(
+                desiredX,
+                desiredY,
+                newWindowPx,
+                newWindowPx,
+                display,
+            )
+            collapsedX = rect.x
+            collapsedY = rect.y
+            params.width = rect.widthPx
+            params.height = rect.heightPx
+            params.x = rect.x
+            params.y = rect.y
+            if (container.isAttachedToWindow) {
+                wm.updateViewLayout(container, params)
+            }
+            if (currentToastPayload != null) {
+                repositionToastWindow()
+            }
+            if (quickMenuContainer != null) {
+                repositionQuickMenuWindow()
+            }
+        } else if (hasInitializedPosition) {
+            val (clampedX, clampedY) = OrbOverlayBounds.clampCoordinates(
+                collapsedX,
+                collapsedY,
+                newWindowPx,
+                newWindowPx,
+                display,
+            )
+            collapsedX = clampedX
+            collapsedY = clampedY
+        }
+    }
+
     private fun orbWindowSizePx(): Int {
-        return OrbOverlayBounds.dpToPx(COLLAPSED_ORB_WINDOW_DP, resources.displayMetrics.density)
+        return OrbOverlayBounds.dpToPx(
+            OrbOverlayBounds.orbWindowSizeDp(syncedOrbSizeDp),
+            resources.displayMetrics.density,
+        )
     }
 
     private class ResizeGripView(context: Context) : View(context) {
@@ -2134,8 +2237,6 @@ class OrbOverlayService : Service() {
         private const val CHANNEL_ID = "discord_orb_overlay"
         private const val NOTIFICATION_ID = 4101
 
-        private const val DEFAULT_ORB_SPHERE_DP = 56.0
-        private const val COLLAPSED_ORB_WINDOW_DP = 72.0
         private const val DEFAULT_EDGE_MARGIN_DP = 12.0
         private const val DEFAULT_PANEL_WIDTH_DP = 320.0
         private const val DEFAULT_PANEL_HEIGHT_DP = 420.0
@@ -2170,6 +2271,12 @@ class OrbOverlayService : Service() {
 
         @Volatile
         private var syncedCompactToastLayout: Boolean = false
+
+        @Volatile
+        private var syncedOrbSizeDp: Double = OrbOverlayBounds.DEFAULT_ORB_SIZE_DP
+
+        @Volatile
+        private var syncedToastFontScale: Double = OrbOverlayBounds.DEFAULT_TOAST_FONT_SCALE
 
         @Volatile
         private var lastSyncedPanelPayload: PanelStatePayload? = null
@@ -2329,6 +2436,32 @@ class OrbOverlayService : Service() {
             }
         }
 
+        fun setOrbSize(sizeDp: Double) {
+            val clamped = OrbOverlayBounds.clampOrbSizeDp(sizeDp)
+            syncedOrbSizeDp = clamped
+            val service = activeInstance ?: return
+            if (!isRunning) return
+            runOnMain {
+                if (activeInstance === service && !service.isStopping && isRunning) {
+                    service.applyOrbSizeInternal(clamped)
+                }
+            }
+        }
+
+        fun setToastFontScale(scale: Double) {
+            val clamped = OrbOverlayBounds.clampToastFontScale(scale)
+            syncedToastFontScale = clamped
+            val service = activeInstance ?: return
+            if (!isRunning) return
+            runOnMain {
+                if (activeInstance === service && !service.isStopping && isRunning) {
+                    service.currentToastPayload?.let { existing ->
+                        service.renderToastStack(existing.copy(fontScale = clamped))
+                    }
+                }
+            }
+        }
+
         internal fun formatTimestampIso(rawIso: String?): String {
             if (rawIso.isNullOrBlank()) return ""
             val date = parseIsoTimestamp(rawIso) ?: return ""
@@ -2389,11 +2522,20 @@ class OrbOverlayService : Service() {
             val maxVisible = (data["maxVisibleCount"] as? Number)?.toInt() ?: 2
             val channelName = data["channelName"] as? String
             val compact = data["compact"] as? Boolean ?: syncedCompactToastLayout
+            val rawFontScale = (data["fontScale"] as? Number)?.toDouble()
+            val fontScale = if (rawFontScale != null && rawFontScale.isFinite()) {
+                OrbOverlayBounds.clampToastFontScale(rawFontScale).also {
+                    syncedToastFontScale = it
+                }
+            } else {
+                syncedToastFontScale
+            }
             return ToastStackPayload(
                 messages = items,
                 maxVisibleCount = maxVisible.coerceIn(1, 5),
                 channelName = channelName,
                 compact = compact,
+                fontScale = fontScale,
             )
         }
 

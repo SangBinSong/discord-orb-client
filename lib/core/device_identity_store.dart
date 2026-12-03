@@ -29,16 +29,42 @@ class DeviceIdentityStore {
       'orb.toast_notifications_enabled';
   static const String maxVisibleToastCountKey = 'orb.max_visible_toast_count';
   static const String toastLayoutKey = 'orb.toast_layout';
+  static const String orbSizeKey = 'orb.orb_size';
+  static const String toastFontScaleKey = 'orb.toast_font_scale';
 
   static const int minVisibleToastCount = 1;
   static const int maxVisibleToastCount = 5;
   static const int defaultMaxVisibleToastCount = 3;
+
+  static const double minOrbSize = 44.0;
+  static const double maxOrbSize = 80.0;
+  static const double defaultOrbSize = 56.0;
+
+  static const double minToastFontScale = 0.85;
+  static const double maxToastFontScale = 1.30;
+  static const double defaultToastFontScale = 1.0;
 
   /// Clamps a toast popup stack limit to the supported range `[1, 5]`.
   static int clampMaxVisibleToastCount(int count) {
     if (count < minVisibleToastCount) return minVisibleToastCount;
     if (count > maxVisibleToastCount) return maxVisibleToastCount;
     return count;
+  }
+
+  /// Clamps a collapsed orb diameter to the supported range `[44.0, 80.0]`.
+  static double clampOrbSize(double size) {
+    if (!size.isFinite) return defaultOrbSize;
+    if (size < minOrbSize) return minOrbSize;
+    if (size > maxOrbSize) return maxOrbSize;
+    return size;
+  }
+
+  /// Clamps a toast popup font scale to the supported range `[0.85, 1.30]`.
+  static double clampToastFontScale(double scale) {
+    if (!scale.isFinite) return defaultToastFontScale;
+    if (scale < minToastFontScale) return minToastFontScale;
+    if (scale > maxToastFontScale) return maxToastFontScale;
+    return scale;
   }
 
   final SecureKeyValueStore _store;
@@ -345,6 +371,48 @@ class DeviceIdentityStore {
   /// Persists the user's preferred toast popup density layout.
   Future<void> saveToastLayout(ChatListLayout layout) async {
     await _store.write(toastLayoutKey, layout.storageValue);
+  }
+
+  /// Reads the persisted collapsed orb diameter (`44..80`, defaulting to `56`).
+  Future<double> readOrbSize() async {
+    final raw = await _store.read(orbSizeKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return defaultOrbSize;
+    }
+    final trimmed = raw.trim();
+    final parsed = double.tryParse(trimmed);
+    if (parsed != null && parsed.isFinite) {
+      return clampOrbSize(parsed);
+    }
+    final preset = OrbSizePreset.tryFromStorageName(trimmed);
+    return preset?.diameter ?? defaultOrbSize;
+  }
+
+  /// Persists the collapsed orb diameter, clamped to `[44.0, 80.0]`.
+  Future<void> saveOrbSize(double size) async {
+    final clamped = clampOrbSize(size);
+    await _store.write(orbSizeKey, clamped.toString());
+  }
+
+  /// Reads the persisted toast font scale (`0.85..1.30`, defaulting to `1.0`).
+  Future<double> readToastFontScale() async {
+    final raw = await _store.read(toastFontScaleKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return defaultToastFontScale;
+    }
+    final trimmed = raw.trim();
+    final parsed = double.tryParse(trimmed);
+    if (parsed != null && parsed.isFinite) {
+      return clampToastFontScale(parsed);
+    }
+    final preset = ToastFontScalePreset.tryFromStorageName(trimmed);
+    return preset?.scale ?? defaultToastFontScale;
+  }
+
+  /// Persists the toast font scale, clamped to `[0.85, 1.30]`.
+  Future<void> saveToastFontScale(double scale) async {
+    final clamped = clampToastFontScale(scale);
+    await _store.write(toastFontScaleKey, clamped.toString());
   }
 
   static bool _parseBoolPreference(

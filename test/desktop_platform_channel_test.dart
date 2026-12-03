@@ -43,6 +43,8 @@ void main() {
         case 'setPanelPinned':
         case 'setToastNotificationsEnabled':
         case 'setToastLayout':
+        case 'setOrbSize':
+        case 'setToastFontScale':
         case 'quitApp':
         case 'startOrbDrag':
         case 'startPanelResize':
@@ -280,6 +282,7 @@ void main() {
         'maxVisibleCount': 4,
         'channelName': 'general',
         'compact': false,
+        'fontScale': 1.0,
       });
       expect(recordedCalls[1].method, 'updateToastStack');
       expect(
@@ -407,6 +410,35 @@ void main() {
         ChatListLayout.compact,
         ChatListLayout.standard,
       ]);
+
+      // Verify setOrbSize, setToastFontScale, and updateToastStack(fontScale:).
+      recordedCalls.clear();
+      await nativeToastController.setOrbSize(80.0);
+      await nativeToastController.setOrbSize(10.0);
+      await nativeToastController.setToastFontScale(1.30);
+      await nativeToastController.setToastFontScale(0.10);
+      await nativeToastController.updateToastStack(
+        messages: <ChannelMessagePreview>[message],
+        maxVisibleCount: 3,
+        channelName: 'general',
+        compact: true,
+        fontScale: 1.15,
+      );
+
+      expect(recordedCalls.length, 5);
+      expect(recordedCalls[0].method, 'setOrbSize');
+      expect(recordedCalls[0].arguments, <String, dynamic>{'size': 80.0});
+      expect(recordedCalls[1].method, 'setOrbSize');
+      expect(recordedCalls[1].arguments, <String, dynamic>{'size': 44.0});
+      expect(recordedCalls[2].method, 'setToastFontScale');
+      expect(recordedCalls[2].arguments, <String, dynamic>{'scale': 1.30});
+      expect(recordedCalls[3].method, 'setToastFontScale');
+      expect(recordedCalls[3].arguments, <String, dynamic>{'scale': 0.85});
+      expect(recordedCalls[4].method, 'updateToastStack');
+      expect(
+        (recordedCalls[4].arguments as Map<dynamic, dynamic>)['fontScale'],
+        1.15,
+      );
     });
 
     test('rejects unknown platform methods and ignores events after dispose',

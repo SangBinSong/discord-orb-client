@@ -17,6 +17,34 @@ internal object OrbOverlayBounds {
     const val MIN_PANEL_HEIGHT_DP = 240.0
     const val MAX_PANEL_HEIGHT_DP = 800.0
 
+    const val MIN_ORB_SIZE_DP = 44.0
+    const val MAX_ORB_SIZE_DP = 80.0
+    const val DEFAULT_ORB_SIZE_DP = 56.0
+    const val ORB_WINDOW_HALO_PADDING_DP = 24.0
+
+    const val MIN_TOAST_FONT_SCALE = 0.85
+    const val MAX_TOAST_FONT_SCALE = 1.30
+    const val DEFAULT_TOAST_FONT_SCALE = 1.0
+
+    fun clampOrbSizeDp(sizeDp: Double): Double {
+        if (!sizeDp.isFinite()) return DEFAULT_ORB_SIZE_DP
+        return sizeDp.coerceIn(MIN_ORB_SIZE_DP, MAX_ORB_SIZE_DP)
+    }
+
+    fun orbWindowSizeDp(orbSizeDp: Double): Double {
+        return clampOrbSizeDp(orbSizeDp) + ORB_WINDOW_HALO_PADDING_DP
+    }
+
+    fun badgeMarginDp(orbSizeDp: Double): Int {
+        val clamped = clampOrbSizeDp(orbSizeDp)
+        return (clamped * 0.08).roundToInt().coerceIn(4, 8)
+    }
+
+    fun clampToastFontScale(scale: Double): Double {
+        if (!scale.isFinite()) return DEFAULT_TOAST_FONT_SCALE
+        return scale.coerceIn(MIN_TOAST_FONT_SCALE, MAX_TOAST_FONT_SCALE)
+    }
+
     data class DisplaySize(val widthPx: Int, val heightPx: Int)
     data class OverlayRect(val x: Int, val y: Int, val widthPx: Int, val heightPx: Int)
     data class ToastPlacement(

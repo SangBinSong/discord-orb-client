@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../contracts/orb_window_controller.dart';
+import '../core/device_identity_store.dart';
 import '../models/message_models.dart';
 import '../models/orb_error.dart';
 
@@ -38,10 +39,14 @@ class AndroidOrbWindowController implements OrbWindowController {
   bool _isPanelPinned = true;
   bool _isToastNotificationsEnabled = true;
   ChatListLayout _toastLayout = ChatListLayout.standard;
+  double _orbSize = DeviceIdentityStore.defaultOrbSize;
+  double _toastFontScale = DeviceIdentityStore.defaultToastFontScale;
 
   bool get isPanelPinned => _isPanelPinned;
   bool get isToastNotificationsEnabled => _isToastNotificationsEnabled;
   ChatListLayout get toastLayout => _toastLayout;
+  double get orbSize => _orbSize;
+  double get toastFontScale => _toastFontScale;
 
   @override
   bool get usesNativeWindowDrag => false;
@@ -109,12 +114,16 @@ class AndroidOrbWindowController implements OrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
+    double fontScale = DeviceIdentityStore.defaultToastFontScale,
   }) async {
+    final clampedScale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    _toastFontScale = clampedScale;
     await _channel.invokeMethod<void>('updateToastStack', <String, Object?>{
       'messages': messages.map((message) => message.toJson()).toList(),
       'maxVisibleCount': maxVisibleCount,
       'channelName': channelName,
       'compact': compact,
+      'fontScale': clampedScale,
     });
   }
 
@@ -186,6 +195,26 @@ class AndroidOrbWindowController implements OrbWindowController {
     await _channel.invokeMethod<void>(
       'setToastLayout',
       <String, Object?>{'compact': layout == ChatListLayout.compact},
+    );
+  }
+
+  @override
+  Future<void> setOrbSize(double size) async {
+    final clamped = DeviceIdentityStore.clampOrbSize(size);
+    _orbSize = clamped;
+    await _channel.invokeMethod<void>(
+      'setOrbSize',
+      <String, Object?>{'size': clamped},
+    );
+  }
+
+  @override
+  Future<void> setToastFontScale(double scale) async {
+    final clamped = DeviceIdentityStore.clampToastFontScale(scale);
+    _toastFontScale = clamped;
+    await _channel.invokeMethod<void>(
+      'setToastFontScale',
+      <String, Object?>{'scale': clamped},
     );
   }
 

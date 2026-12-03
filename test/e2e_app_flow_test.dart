@@ -675,6 +675,44 @@ void main() {
       expect(windowController.isToastNotificationsEnabled, isFalse);
 
       await tester.ensureVisible(
+        find.byKey(
+          SessionSettingsSheet.orbSizeOptionKey(OrbSizePreset.extraLarge),
+        ),
+      );
+      await tester.tap(
+        find.byKey(
+          SessionSettingsSheet.orbSizeOptionKey(OrbSizePreset.extraLarge),
+        ),
+      );
+      await _pumpSettled(tester);
+      expect(
+        await secureStore.read(DeviceIdentityStore.orbSizeKey),
+        '80.0',
+      );
+      expect(windowController.orbSize, 80.0);
+
+      await tester.ensureVisible(
+        find.byKey(
+          SessionSettingsSheet.toastFontScaleOptionKey(
+            ToastFontScalePreset.extraLarge,
+          ),
+        ),
+      );
+      await tester.tap(
+        find.byKey(
+          SessionSettingsSheet.toastFontScaleOptionKey(
+            ToastFontScalePreset.extraLarge,
+          ),
+        ),
+      );
+      await _pumpSettled(tester);
+      expect(
+        await secureStore.read(DeviceIdentityStore.toastFontScaleKey),
+        '1.3',
+      );
+      expect(windowController.toastFontScale, 1.30);
+
+      await tester.ensureVisible(
         find.byKey(SessionSettingsSheet.quitAppButtonKey),
       );
       await tester.tap(

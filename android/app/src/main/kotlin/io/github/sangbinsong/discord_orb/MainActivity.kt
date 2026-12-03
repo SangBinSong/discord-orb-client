@@ -240,6 +240,20 @@ class MainActivity : FlutterActivity() {
                 }
                 result.success(null)
             }
+            "setOrbSize" -> {
+                val size = extractDoubleArg(call.arguments, "size")
+                if (size != null && size.isFinite()) {
+                    OrbOverlayService.setOrbSize(size)
+                }
+                result.success(null)
+            }
+            "setToastFontScale" -> {
+                val scale = extractDoubleArg(call.arguments, "scale")
+                if (scale != null && scale.isFinite()) {
+                    OrbOverlayService.setToastFontScale(scale)
+                }
+                result.success(null)
+            }
             "showMainWindow" -> {
                 bringToForeground()
                 result.success(null)
@@ -265,6 +279,14 @@ class MainActivity : FlutterActivity() {
         return when (raw) {
             is Boolean -> raw
             is Map<*, *> -> raw[key] as? Boolean
+            else -> null
+        }
+    }
+
+    private fun extractDoubleArg(raw: Any?, key: String): Double? {
+        return when (raw) {
+            is Number -> raw.toDouble()
+            is Map<*, *> -> (raw[key] as? Number)?.toDouble()
             else -> null
         }
     }

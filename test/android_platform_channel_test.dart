@@ -44,6 +44,8 @@ void main() {
         case 'setPanelPinned':
         case 'setToastNotificationsEnabled':
         case 'setToastLayout':
+        case 'setOrbSize':
+        case 'setToastFontScale':
         case 'showMainWindow':
         case 'collapsePanel':
         case 'hideOrb':
@@ -270,6 +272,7 @@ void main() {
         maxVisibleCount: 2,
         channelName: 'general',
         compact: true,
+        fontScale: 1.30,
       );
       await simulateNativeCall('onToastTapped');
       await simulateNativeCall('onToastDismissed', 'm1');
@@ -284,6 +287,7 @@ void main() {
         'maxVisibleCount': 2,
         'channelName': 'general',
         'compact': true,
+        'fontScale': 1.30,
       });
       expect(recordedCalls.last.arguments, 3);
       await tapped;
@@ -304,6 +308,27 @@ void main() {
       expect(controller.keepsBackgroundStreamWhenPaused, isTrue);
       await simulateNativeCall('onLockOrSleep');
       expect(controller.keepsBackgroundStreamWhenPaused, isFalse);
+
+      recordedCalls.clear();
+      await controller.setOrbSize(68.0);
+      expect(controller.orbSize, 68.0);
+      await controller.setOrbSize(200.0);
+      expect(controller.orbSize, 80.0);
+      await controller.setToastFontScale(0.85);
+      expect(controller.toastFontScale, 0.85);
+      await controller.setToastFontScale(5.0);
+      expect(controller.toastFontScale, 1.30);
+
+      expect(recordedCalls.map((call) => call.method), <String>[
+        'setOrbSize',
+        'setOrbSize',
+        'setToastFontScale',
+        'setToastFontScale',
+      ]);
+      expect(recordedCalls[0].arguments, <String, Object?>{'size': 68.0});
+      expect(recordedCalls[1].arguments, <String, Object?>{'size': 80.0});
+      expect(recordedCalls[2].arguments, <String, Object?>{'scale': 0.85});
+      expect(recordedCalls[3].arguments, <String, Object?>{'scale': 1.30});
     });
 
     test('rejects non-positive or non-finite expandPanel sizes', () async {

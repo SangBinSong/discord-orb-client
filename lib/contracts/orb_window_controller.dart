@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import '../models/message_models.dart';
+import '../models/orb_error.dart';
 
 /// Vertical direction in which the native overlay panel expanded relative to the orb.
 enum OrbPanelExpandDirection {
@@ -40,6 +41,7 @@ enum PanelResizeEdge {
 abstract interface class OrbWindowController {
   bool get usesNativeWindowDrag => false;
   bool get usesNativeToastOverlay => false;
+  bool get usesNativePanelOverlay => false;
 
   bool get keepsBackgroundStreamWhenPaused => false;
   Future<bool> hasOverlayPermission();
@@ -54,6 +56,17 @@ abstract interface class OrbWindowController {
     bool compact = false,
   });
   Future<void> hideToastStack();
+  Future<void> updatePanelState({
+    required OrbPreviewState state,
+    required List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout = ChatListLayout.standard,
+    bool isPinned = true,
+    bool toastNotificationsEnabled = true,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  });
   Future<void> setUnreadCount(int count);
   Future<void> collapsePanel();
   Future<void> hideOrb();
@@ -71,6 +84,8 @@ abstract interface class OrbWindowController {
   Stream<String> get onToastDismissed;
   Stream<bool> get onToastEnabledToggled;
   Stream<ChatListLayout> get onToastLayoutToggled;
+  Stream<bool> get onPanelPinnedToggled;
+  Stream<ChatListLayout> get onChatListLayoutToggled;
   Future<void> dispose();
 }
 
@@ -87,6 +102,10 @@ class NoopOrbWindowController implements OrbWindowController {
   final StreamController<bool> _toastEnabledToggledController =
       StreamController<bool>.broadcast();
   final StreamController<ChatListLayout> _toastLayoutToggledController =
+      StreamController<ChatListLayout>.broadcast();
+  final StreamController<bool> _panelPinnedToggledController =
+      StreamController<bool>.broadcast();
+  final StreamController<ChatListLayout> _chatListLayoutToggledController =
       StreamController<ChatListLayout>.broadcast();
 
   bool _disposed = false;
@@ -105,6 +124,9 @@ class NoopOrbWindowController implements OrbWindowController {
 
   @override
   bool get usesNativeToastOverlay => false;
+
+  @override
+  bool get usesNativePanelOverlay => false;
 
   @override
   bool get keepsBackgroundStreamWhenPaused => false;
@@ -136,6 +158,19 @@ class NoopOrbWindowController implements OrbWindowController {
 
   @override
   Future<void> hideToastStack() async {}
+
+  @override
+  Future<void> updatePanelState({
+    required OrbPreviewState state,
+    required List<ChannelMessagePreview> messages,
+    String? channelName,
+    String? guildName,
+    ChatListLayout layout = ChatListLayout.standard,
+    bool isPinned = true,
+    bool toastNotificationsEnabled = true,
+    String? errorMessage,
+    int? retryAfterSeconds,
+  }) async {}
 
   @override
   Future<void> setUnreadCount(int count) async {}
@@ -198,6 +233,14 @@ class NoopOrbWindowController implements OrbWindowController {
   Stream<ChatListLayout> get onToastLayoutToggled =>
       _toastLayoutToggledController.stream;
 
+  @override
+  Stream<bool> get onPanelPinnedToggled =>
+      _panelPinnedToggledController.stream;
+
+  @override
+  Stream<ChatListLayout> get onChatListLayoutToggled =>
+      _chatListLayoutToggledController.stream;
+
   /// Emits a synthetic lock/sleep event for unit and widget tests.
   void emitLockOrSleep() {
     if (!_disposed) {
@@ -242,6 +285,21 @@ class NoopOrbWindowController implements OrbWindowController {
     }
   }
 
+  /// Emits a synthetic native panel pin toggle for unit/widget tests.
+  void emitPanelPinnedToggled(bool pinned) {
+    if (!_disposed) {
+      _isPanelPinned = pinned;
+      _panelPinnedToggledController.add(pinned);
+    }
+  }
+
+  /// Emits a synthetic native chat layout toggle for unit/widget tests.
+  void emitChatListLayoutToggled(ChatListLayout layout) {
+    if (!_disposed) {
+      _chatListLayoutToggledController.add(layout);
+    }
+  }
+
   @override
   Future<void> dispose() async {
     if (_disposed) return;
@@ -252,5 +310,7 @@ class NoopOrbWindowController implements OrbWindowController {
     await _toastDismissedController.close();
     await _toastEnabledToggledController.close();
     await _toastLayoutToggledController.close();
+    await _panelPinnedToggledController.close();
+    await _chatListLayoutToggledController.close();
   }
 }

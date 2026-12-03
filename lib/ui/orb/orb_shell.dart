@@ -168,6 +168,8 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
   StreamSubscription<String>? _toastDismissedSubscription;
   StreamSubscription<bool>? _toastEnabledToggledSubscription;
   StreamSubscription<ChatListLayout>? _toastLayoutToggledSubscription;
+  StreamSubscription<bool>? _panelPinnedToggledSubscription;
+  StreamSubscription<ChatListLayout>? _chatListLayoutToggledSubscription;
   StreamSubscription<ChannelMessageEvent>? _messageStreamSubscription;
   Timer? _streamReconnectTimer;
   int _streamReconnectAttempts = 0;
@@ -215,6 +217,32 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     unawaited(widget.windowController
         .setUnreadCount(_unreadMessageIds.length)
         .catchError((Object _) {}));
+  }
+
+  void _syncNativePanelState({bool forceEmpty = false}) {
+    if (!widget.windowController.usesNativePanelOverlay) {
+      return;
+    }
+    final isOpen = _isPanelOpen && !forceEmpty;
+    final state = isOpen ? _previewState : OrbPreviewState.idle;
+    final msgs = isOpen && state == OrbPreviewState.loaded
+        ? MessagePanel.selectNewestMessages(_messages)
+        : const <ChannelMessagePreview>[];
+    unawaited(
+      widget.windowController
+          .updatePanelState(
+            state: state,
+            messages: msgs,
+            channelName: widget.channelName,
+            guildName: widget.guildName,
+            layout: _chatListLayout,
+            isPinned: _isPanelPinned,
+            toastNotificationsEnabled: _toastNotificationsEnabled,
+            errorMessage: isOpen ? _error?.message : null,
+            retryAfterSeconds: isOpen ? _error?.retryAfter?.inSeconds : null,
+          )
+          .catchError((Object _) {}),
+    );
   }
   ChannelMessagePreview? get toastMessage =>
       _toastEntries.isEmpty ? null : _toastEntries.first.message;
@@ -299,6 +327,9 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       if (nextPinned != _isPanelPinned) {
         _isPanelPinned = nextPinned;
         _syncPanelPinnedToWindow();
+        if (_isPanelOpen) {
+          _syncNativePanelState();
+        }
       }
     }
     if (!identical(oldWidget.previewRepository, widget.previewRepository) ||
@@ -318,11 +349,13 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _previewState = OrbPreviewState.loading;
         _messages = const <ChannelMessagePreview>[];
         _error = null;
+        _syncNativePanelState();
         _fetchWithToken(requestToken);
       } else {
         _activeRequestToken = null;
         _messages = const <ChannelMessagePreview>[];
         _error = null;
+        _syncNativePanelState(forceEmpty: true);
         _ensureBackgroundStreamIfEligible();
       }
     }
@@ -343,6 +376,9 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     }
     if (oldWidget.chatListLayout != widget.chatListLayout) {
       _chatListLayout = widget.chatListLayout;
+      if (_isPanelOpen) {
+        _syncNativePanelState();
+      }
     }
   }
 
@@ -358,6 +394,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     _toastEntries.clear();
     _unreadMessageIds.clear();
     _syncNativeUnreadCount();
+    _syncNativePanelState(forceEmpty: true);
     _toastOverlayToken = null;
     if (_isToastOverlayActive &&
         widget.windowController.usesNativeToastOverlay) {
@@ -471,6 +508,9 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     if (changed && mounted) {
       setState(() {});
     }
+    if (_isPanelOpen) {
+      _syncNativePanelState();
+    }
     if (notifyCallback) {
       widget.onToastNotificationsChanged?.call(enabled);
     }
@@ -499,6 +539,14 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         widget.windowController.onToastLayoutToggled.listen(
       _handleToastLayoutChanged,
     );
+    _panelPinnedToggledSubscription =
+        widget.windowController.onPanelPinnedToggled.listen(
+      _handlePanelPinnedChanged,
+    );
+    _chatListLayoutToggledSubscription =
+        widget.windowController.onChatListLayoutToggled.listen(
+      _handleLayoutChanged,
+    );
   }
 
   void _unsubscribeFromWindowEvents() {
@@ -514,6 +562,10 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     _toastEnabledToggledSubscription = null;
     _toastLayoutToggledSubscription?.cancel();
     _toastLayoutToggledSubscription = null;
+    _panelPinnedToggledSubscription?.cancel();
+    _panelPinnedToggledSubscription = null;
+    _chatListLayoutToggledSubscription?.cancel();
+    _chatListLayoutToggledSubscription = null;
   }
 
   EdgeInsets _effectiveSafePadding(BuildContext context) {
@@ -787,6 +839,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _error = null;
         _activeRequestToken = requestToken;
       });
+      _syncNativePanelState();
 
       unawaited(_expandWindowAndSyncDirection(targetPanelSize, requestToken));
 
@@ -812,6 +865,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       _error = null;
       _activeRequestToken = requestToken;
     });
+    _syncNativePanelState();
 
     unawaited(_expandWindowAndSyncDirection(targetPanelSize, requestToken));
     _fetchWithToken(requestToken);
@@ -845,6 +899,9 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       setState(() {
         _chatListLayout = next;
       });
+      if (_isPanelOpen) {
+        _syncNativePanelState();
+      }
     }
     widget.onChatListLayoutChanged?.call(next);
   }
@@ -855,6 +912,9 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _isPanelPinned = next;
       });
       _syncPanelPinnedToWindow();
+      if (_isPanelOpen) {
+        _syncNativePanelState();
+      }
     }
     widget.onPanelPinnedChanged?.call(next);
   }
@@ -1107,6 +1167,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       _error = null;
       _activeRequestToken = requestToken;
     });
+    _syncNativePanelState();
     _fetchWithToken(requestToken);
   }
 
@@ -1131,6 +1192,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _messages = const <ChannelMessagePreview>[];
         _error = null;
       });
+      _syncNativePanelState();
       return;
     }
 
@@ -1161,6 +1223,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         }
         _error = null;
       });
+      _syncNativePanelState();
       if (_messageStreamSubscription == null ||
           _streamChannelKey != expectedKey) {
         _startMessageStream(
@@ -1186,6 +1249,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
           _messages = const <ChannelMessagePreview>[];
           _error = e;
         });
+        _syncNativePanelState();
         return;
       }
       if (silent && _hasValidCacheForCurrentChannel) {
@@ -1198,6 +1262,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _messages = const <ChannelMessagePreview>[];
         _error = e;
       });
+      _syncNativePanelState();
     } catch (_) {
       if (!mounted ||
           !_isPanelOpen ||
@@ -1212,6 +1277,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _messages = const <ChannelMessagePreview>[];
         _error = null;
       });
+      _syncNativePanelState();
     }
   }
 
@@ -1328,6 +1394,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
             : OrbPreviewState.loaded;
         _error = null;
       });
+      _syncNativePanelState();
       return;
     }
 
@@ -1610,8 +1677,10 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
             _messages = const <ChannelMessagePreview>[];
             _error = error;
           });
+          _syncNativePanelState();
         } else {
           _clearToastState(collapseIfShowing: true);
+          _syncNativePanelState(forceEmpty: true);
           if (hadUnread && mounted) {
             setState(() {});
           }
@@ -1707,6 +1776,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     final wasOpen = _isPanelOpen;
     _activeRequestToken = null;
     if (wasOpen) {
+      _syncNativePanelState(forceEmpty: true);
       unawaited(
         widget.windowController.collapsePanel().catchError((Object _) {}),
       );
@@ -1751,6 +1821,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     final hadUnread = _unreadMessageIds.isNotEmpty;
     _unreadMessageIds.clear();
     _syncNativeUnreadCount();
+    _syncNativePanelState(forceEmpty: true);
     _activeRequestToken = null;
     _cancelStreamSubscription();
     _purgeMessageCache();

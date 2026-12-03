@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:discord_orb/app.dart';
 import 'package:discord_orb/contracts/orb_window_controller.dart';
 import 'package:discord_orb/models/message_models.dart';
+import 'package:discord_orb/models/orb_error.dart';
 import 'package:discord_orb/platform/android_orb_window_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,13 +32,19 @@ void main() {
           return returnNullPermission ? null : mockOverlayPermission;
         case 'openOverlayPermissionSettings':
         case 'showCollapsedOrb':
-        case 'expandPanel':
           return null;
+        case 'expandPanel':
+          return 'above';
         case 'showToastOverlay':
           return 'above';
         case 'updateToastStack':
         case 'hideToastStack':
+        case 'updatePanelState':
         case 'setUnreadCount':
+        case 'setPanelPinned':
+        case 'setToastNotificationsEnabled':
+        case 'setToastLayout':
+        case 'showMainWindow':
         case 'collapsePanel':
         case 'hideOrb':
         case 'quitApp':
@@ -72,6 +79,7 @@ void main() {
 
       expect(controller.usesNativeWindowDrag, isFalse);
       expect(controller.usesNativeToastOverlay, isTrue);
+      expect(controller.usesNativePanelOverlay, isTrue);
       mockOverlayPermission = true;
       expect(await controller.hasOverlayPermission(), isTrue);
 
@@ -84,7 +92,10 @@ void main() {
       await controller.openOverlayPermissionSettings();
       await controller.showCollapsedOrb();
       expect(controller.keepsBackgroundStreamWhenPaused, isTrue);
-      await controller.expandPanel(const Size(340, 460));
+      expect(
+        await controller.expandPanel(const Size(340, 460)),
+        OrbPanelExpandDirection.above,
+      );
       expect(
         await controller.showToastOverlay(const Size(300, 168)),
         OrbPanelExpandDirection.above,
@@ -129,12 +140,114 @@ void main() {
           'hideToastStack',
           'collapsePanel',
           'hideOrb',
+          'setPanelPinned',
+          'setPanelPinned',
+          'setToastNotificationsEnabled',
+          'setToastNotificationsEnabled',
+          'setToastLayout',
+          'setToastLayout',
           'quitApp',
+          'showMainWindow',
         ],
       );
       expect(
         recordedCalls[5].arguments,
         <String, double>{'width': 340.0, 'height': 460.0},
+      );
+      expect(recordedCalls[11].arguments, <String, Object?>{'pinned': false});
+      expect(recordedCalls[12].arguments, <String, Object?>{'pinned': true});
+      expect(recordedCalls[13].arguments, <String, Object?>{'enabled': false});
+      expect(recordedCalls[14].arguments, <String, Object?>{'enabled': true});
+      expect(recordedCalls[15].arguments, <String, Object?>{'compact': true});
+      expect(recordedCalls[16].arguments, <String, Object?>{'compact': false});
+    });
+
+    test('forwards updatePanelState and emits native panel/menu toggle events',
+        () async {
+      final controller = AndroidOrbWindowController();
+      addTearDown(controller.dispose);
+
+      final message = ChannelMessagePreview(
+        id: 'm42',
+        authorName: 'Alice',
+        authorAvatarUrl: 'https://cdn.example.com/a.png',
+        timestamp: DateTime.utc(2026, 12, 3, 10, 15),
+        content: 'Live panel sync',
+      );
+      await controller.updatePanelState(
+        state: OrbPreviewState.loaded,
+        messages: <ChannelMessagePreview>[message],
+        channelName: 'general',
+        guildName: 'Test Guild',
+        layout: ChatListLayout.compact,
+        isPinned: false,
+        toastNotificationsEnabled: false,
+      );
+
+      expect(recordedCalls, hasLength(1));
+      expect(recordedCalls.single.method, 'updatePanelState');
+      expect(recordedCalls.single.arguments, <String, Object?>{
+        'state': 'loaded',
+        'messages': <Map<String, Object?>>[message.toJson()],
+        'channelName': 'general',
+        'guildName': 'Test Guild',
+        'compact': true,
+        'isPinned': false,
+        'toastNotificationsEnabled': false,
+        'errorMessage': null,
+        'retryAfterSeconds': null,
+      });
+
+      final pinnedEvents = <bool>[];
+      final toastEnabledEvents = <bool>[];
+      final toastLayoutEvents = <ChatListLayout>[];
+      final chatLayoutEvents = <ChatListLayout>[];
+      final subs = <StreamSubscription<dynamic>>[
+        controller.onPanelPinnedToggled.listen(pinnedEvents.add),
+        controller.onToastEnabledToggled.listen(toastEnabledEvents.add),
+        controller.onToastLayoutToggled.listen(toastLayoutEvents.add),
+        controller.onChatListLayoutToggled.listen(chatLayoutEvents.add),
+      ];
+      addTearDown(() async {
+        for (final sub in subs) {
+          await sub.cancel();
+        }
+      });
+
+      await simulateNativeCall(
+        'onPanelPinnedToggled',
+        <String, Object?>{'pinned': false},
+      );
+      await simulateNativeCall('onPanelPinnedToggled', true);
+      await simulateNativeCall(
+        'onToastEnabledToggled',
+        <String, Object?>{'enabled': false},
+      );
+      await simulateNativeCall('onToastEnabledToggled', true);
+      await simulateNativeCall(
+        'onToastLayoutToggled',
+        <String, Object?>{'compact': true},
+      );
+      await simulateNativeCall('onToastLayoutToggled', false);
+      await simulateNativeCall(
+        'onChatListLayoutToggled',
+        <String, Object?>{'compact': true},
+      );
+      await simulateNativeCall('onChatListLayoutToggled', false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(pinnedEvents, <bool>[false, true]);
+      expect(controller.isPanelPinned, isTrue);
+      expect(toastEnabledEvents, <bool>[false, true]);
+      expect(controller.isToastNotificationsEnabled, isTrue);
+      expect(
+        toastLayoutEvents,
+        <ChatListLayout>[ChatListLayout.compact, ChatListLayout.standard],
+      );
+      expect(controller.toastLayout, ChatListLayout.standard);
+      expect(
+        chatLayoutEvents,
+        <ChatListLayout>[ChatListLayout.compact, ChatListLayout.standard],
       );
     });
 

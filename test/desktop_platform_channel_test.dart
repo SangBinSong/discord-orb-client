@@ -465,5 +465,17 @@ void main() {
         (_) {},
       );
     });
+
+    test(
+      'returns safe desktop defaults for Android-only permission and battery methods without invoking channel',
+      () async {
+        expect(await controller.hasNotificationPermission(), isTrue);
+        expect(await controller.requestNotificationPermission(), isTrue);
+        expect(await controller.isIgnoringBatteryOptimizations(), isTrue);
+        await controller.openBatteryOptimizationSettings();
+        await controller.openAppDetailsSettings();
+        expect(recordedCalls, isEmpty);
+      },
+    );
   });
 }

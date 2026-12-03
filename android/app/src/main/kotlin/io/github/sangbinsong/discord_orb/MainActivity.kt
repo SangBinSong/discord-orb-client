@@ -1,12 +1,15 @@
 package io.github.sangbinsong.discord_orb
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -23,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private var authLinksChannel: MethodChannel? = null
     private var pendingInitialAuthLink: String? = null
     private var screenOffReceiver: BroadcastReceiver? = null
+    private val pendingNotificationPermissionResults = mutableListOf<MethodChannel.Result>()
 
     override fun onResume() {
         super.onResume()
@@ -33,6 +37,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        completePendingNotificationPermissionRequests(hasNotificationPermission())
         OrbOverlayBridge.detachActivity(this)
         if (isFinishing && OrbOverlayService.isRunning) {
             OrbOverlayService.hideOrb(this)
@@ -82,6 +87,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        completePendingNotificationPermissionRequests(hasNotificationPermission())
         unregisterActivityScreenOffWatcher()
 
         windowChannel?.let { channel ->
@@ -103,6 +109,21 @@ class MainActivity : FlutterActivity() {
             }
             "openOverlayPermissionSettings" -> {
                 openOverlayPermissionSettings(result)
+            }
+            "hasNotificationPermission" -> {
+                result.success(hasNotificationPermission())
+            }
+            "requestNotificationPermission" -> {
+                requestNotificationPermission(result)
+            }
+            "isIgnoringBatteryOptimizations" -> {
+                result.success(isIgnoringBatteryOptimizations())
+            }
+            "openBatteryOptimizationSettings" -> {
+                openBatteryOptimizationSettings(result)
+            }
+            "openAppDetailsSettings" -> {
+                openAppDetailsSettings(result)
             }
             "showCollapsedOrb" -> {
                 if (!OrbOverlayService.hasOverlayPermission(this)) {
@@ -317,6 +338,106 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_POST_NOTIFICATIONS_CODE) {
+            val granted = (grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED) ||
+                hasNotificationPermission()
+            if (granted) {
+                OrbOverlayService.refreshForegroundNotification()
+            }
+            completePendingNotificationPermissionRequests(granted)
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return true
+        }
+        return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun requestNotificationPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotificationPermission()) {
+            result.success(true)
+            return
+        }
+        if (isFinishing || isDestroyed) {
+            result.success(false)
+            return
+        }
+        val alreadyInFlight = pendingNotificationPermissionResults.isNotEmpty()
+        pendingNotificationPermissionResults.add(result)
+        if (alreadyInFlight) {
+            return
+        }
+        try {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_POST_NOTIFICATIONS_CODE,
+            )
+        } catch (_: Throwable) {
+            completePendingNotificationPermissionRequests(false)
+        }
+    }
+
+    private fun completePendingNotificationPermissionRequests(granted: Boolean) {
+        if (pendingNotificationPermissionResults.isEmpty()) return
+        val pending = pendingNotificationPermissionResults.toList()
+        pendingNotificationPermissionResults.clear()
+        for (result in pending) {
+            try {
+                result.success(granted)
+            } catch (_: Throwable) {
+                // Ignore replies after the Flutter engine has detached.
+            }
+        }
+    }
+
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true
+        }
+        val powerManager = getSystemService(PowerManager::class.java) ?: return false
+        return powerManager.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    private fun openBatteryOptimizationSettings(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            result.success(null)
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            result.success(null)
+        } catch (_: ActivityNotFoundException) {
+            openAppDetailsSettings(result)
+        }
+    }
+
+    private fun openAppDetailsSettings(result: MethodChannel.Result) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"),
+        )
+        try {
+            startActivity(intent)
+            result.success(null)
+        } catch (err: ActivityNotFoundException) {
+            result.error(
+                "SETTINGS_UNAVAILABLE",
+                "Application details settings screen is unavailable on this device.",
+                err.message,
+            )
+        }
+    }
+
     private fun openOverlayPermissionSettings(result: MethodChannel.Result) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             result.success(null)
@@ -387,5 +508,6 @@ class MainActivity : FlutterActivity() {
         private const val AUTH_SCHEME = "discordorb"
         private const val AUTH_HOST = "auth"
         private const val AUTH_CALLBACK_PATH_PREFIX = "/callback"
+        private const val REQUEST_POST_NOTIFICATIONS_CODE = 1001
     }
 }

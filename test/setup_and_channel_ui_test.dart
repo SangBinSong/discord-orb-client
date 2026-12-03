@@ -914,6 +914,126 @@ void main() {
       await tester.tap(find.byKey(SessionSettingsSheet.quitAppButtonKey));
       await tester.pump();
       expect(quitAppCalls, 1);
+
+      // Desktop sheet does not expose Android-only permission or battery controls.
+      expect(
+        find.byKey(SessionSettingsSheet.androidPermissionsSectionKey),
+        findsNothing,
+      );
+      expect(
+        find.byKey(SessionSettingsSheet.batterySettingsButtonKey),
+        findsNothing,
+      );
+      expect(
+        find.byKey(SessionSettingsSheet.appInfoButtonKey),
+        findsNothing,
+      );
     });
+
+    testWidgets(
+      'displays Android overlay, notification, and battery status and invokes shortcuts',
+      (WidgetTester tester) async {
+        final authRepo = _FakeAuthRepository(
+          initialBackendUrl: 'https://orb.example.com',
+          initialDeviceIdentity: const DeviceIdentity(
+            deviceName: 'Pixel 9',
+            deviceId: 'synthetic-android',
+            platform: OrbPlatform.android,
+          ),
+        );
+
+        var overlaySettingsCalls = 0;
+        var notificationRequestCalls = 0;
+        var batterySettingsCalls = 0;
+        var appInfoCalls = 0;
+
+        await tester.pumpWidget(
+          _wrapWithApp(
+            Scaffold(
+              body: SessionSettingsSheet(
+                authRepository: authRepo,
+                androidPermissions: const AndroidSystemPermissions(
+                  overlayGranted: false,
+                  notificationsGranted: false,
+                  ignoringBatteryOptimizations: false,
+                ),
+                onOpenOverlaySettings: () => overlaySettingsCalls++,
+                onRequestNotificationPermission: () =>
+                    notificationRequestCalls++,
+                onOpenBatterySettings: () => batterySettingsCalls++,
+                onOpenAppInfo: () => appInfoCalls++,
+                onReselectChannel: () {},
+                onSignedOut: () {},
+                onBackendChanged: () {},
+              ),
+            ),
+          ),
+        );
+
+        expect(
+          find.byKey(SessionSettingsSheet.androidPermissionsSectionKey),
+          findsOneWidget,
+        );
+        expect(find.text('Required'), findsOneWidget);
+        expect(find.text('Denied'), findsOneWidget);
+        expect(find.text('Optimized'), findsOneWidget);
+
+        await tester.ensureVisible(
+          find.byKey(SessionSettingsSheet.overlaySettingsButtonKey),
+        );
+        await tester.tap(
+          find.byKey(SessionSettingsSheet.overlaySettingsButtonKey),
+        );
+        await tester.ensureVisible(
+          find.byKey(SessionSettingsSheet.notificationPermissionButtonKey),
+        );
+        await tester.tap(
+          find.byKey(SessionSettingsSheet.notificationPermissionButtonKey),
+        );
+        await tester.ensureVisible(
+          find.byKey(SessionSettingsSheet.batterySettingsButtonKey),
+        );
+        await tester.tap(
+          find.byKey(SessionSettingsSheet.batterySettingsButtonKey),
+        );
+        await tester.ensureVisible(
+          find.byKey(SessionSettingsSheet.appInfoButtonKey),
+        );
+        await tester.tap(find.byKey(SessionSettingsSheet.appInfoButtonKey));
+        await tester.pump();
+
+        expect(overlaySettingsCalls, 1);
+        expect(notificationRequestCalls, 1);
+        expect(batterySettingsCalls, 1);
+        expect(appInfoCalls, 1);
+
+        // When permissions are granted & battery unrestricted, badges update cleanly.
+        await tester.pumpWidget(
+          _wrapWithApp(
+            Scaffold(
+              body: SessionSettingsSheet(
+                authRepository: authRepo,
+                androidPermissions: AndroidSystemPermissions.allGranted,
+                onOpenOverlaySettings: () => overlaySettingsCalls++,
+                onRequestNotificationPermission: () =>
+                    notificationRequestCalls++,
+                onOpenBatterySettings: () => batterySettingsCalls++,
+                onOpenAppInfo: () => appInfoCalls++,
+                onReselectChannel: () {},
+                onSignedOut: () {},
+                onBackendChanged: () {},
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Allowed'), findsNWidgets(2));
+        expect(find.text('Unrestricted'), findsOneWidget);
+        expect(
+          find.byKey(SessionSettingsSheet.notificationPermissionButtonKey),
+          findsNothing,
+        );
+      },
+    );
   });
 }

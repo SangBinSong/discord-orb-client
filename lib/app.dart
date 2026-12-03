@@ -103,6 +103,15 @@ class DiscordOrbApp extends StatefulWidget {
 
   static const Key openSettingsButtonKey = Key('orb_open_settings_button');
   static const Key changeChannelButtonKey = Key('orb_change_channel_button');
+  static const Key overlayPermissionCardKey =
+      Key('android_overlay_permission_card');
+  static const Key openOverlaySettingsButtonKey =
+      Key('android_open_overlay_settings_button');
+  static const Key openAppInfoButtonKey = Key('android_open_app_info_button');
+  static const Key onboardingNotificationButtonKey =
+      Key('android_onboarding_notification_button');
+  static const Key onboardingBatterySettingsButtonKey =
+      Key('android_onboarding_battery_settings_button');
 
   final OrbPlatform? platform;
   final SecureKeyValueStore? secureStore;
@@ -126,7 +135,8 @@ enum _AppStage {
   orb,
 }
 
-class _DiscordOrbAppState extends State<DiscordOrbApp> {
+class _DiscordOrbAppState extends State<DiscordOrbApp>
+    with WidgetsBindingObserver {
   late final OrbPlatform _platform;
   late final SecureKeyValueStore _secureStore;
   late final DeviceIdentityStore _identityStore;
@@ -139,6 +149,12 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   late final OAuthSchemeListener? _ownedSchemeListener;
 
   final OrbShellController _orbShellController = OrbShellController();
+  final ValueNotifier<AndroidSystemPermissions> _androidPermissionsNotifier =
+      ValueNotifier<AndroidSystemPermissions>(
+    AndroidSystemPermissions.allGranted,
+  );
+  bool _overlayActivated = false;
+  int _androidPermissionCheckGen = 0;
 
   _AppStage _stage = _AppStage.loading;
   EligibleChannel? _selectedChannel;
@@ -154,6 +170,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _platform = widget.platform ?? DeviceIdentityStore.detectCurrentPlatform();
     _secureStore = widget.secureStore ?? InMemorySecureKeyValueStore();
     _identityStore = DeviceIdentityStore(
@@ -217,6 +234,8 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _androidPermissionsNotifier.dispose();
     _orbShellController.dispose();
     _ownedHttpClient?.close();
     if (_ownedSchemeListener != null) {
@@ -226,6 +245,18 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
       unawaited(_windowController.dispose());
     }
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _platform == OrbPlatform.android) {
+      unawaited(
+        _refreshAndroidPermissions(
+          activateOverlayIfGranted: _stage == _AppStage.orb,
+        ),
+      );
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -247,11 +278,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
     _toastLayout = storedToastLayout;
     _orbSize = storedOrbSize;
     _toastFontScale = storedToastFontScale;
-    await _setPanelPinnedSafely(_panelPinned);
-    await _setToastNotificationsEnabledSafely(_toastNotificationsEnabled);
-    await _setToastLayoutSafely(_toastLayout);
-    await _setOrbSizeSafely(_orbSize);
-    await _setToastFontScaleSafely(_toastFontScale);
+    await _syncWindowPreferencesSafely();
 
     if (backendUrl == null) {
       setState(() {
@@ -275,6 +302,22 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
     if (!mounted) return;
 
     if (restoredChannel != null) {
+      if (_platform == OrbPlatform.android) {
+        final permissions = await _readAndroidPermissions();
+        if (!mounted) return;
+        _androidPermissionsNotifier.value = permissions;
+        if (!permissions.overlayGranted) {
+          _overlayActivated = false;
+        }
+        setState(() {
+          _selectedChannel = restoredChannel;
+          _stage = _AppStage.orb;
+        });
+        if (permissions.overlayGranted) {
+          await _activateOverlaySafely();
+        }
+        return;
+      }
       setState(() {
         _selectedChannel = restoredChannel;
         _stage = _AppStage.orb;
@@ -310,7 +353,83 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
     await _identityStore.saveSelectedChannel(jsonEncode(channel.toJson()));
   }
 
+  Future<AndroidSystemPermissions> _readAndroidPermissions() async {
+    var overlayGranted = true;
+    var notificationsGranted = true;
+    var ignoringBattery = true;
+    try {
+      overlayGranted = await _windowController.hasOverlayPermission();
+    } catch (_) {
+      // Host window channel might not be registered in headless/widget tests.
+    }
+    try {
+      notificationsGranted =
+          await _windowController.hasNotificationPermission();
+    } catch (_) {
+      // Host window channel might not be registered in headless/widget tests.
+    }
+    try {
+      ignoringBattery =
+          await _windowController.isIgnoringBatteryOptimizations();
+    } catch (_) {
+      // Host window channel might not be registered in headless/widget tests.
+    }
+    return AndroidSystemPermissions(
+      overlayGranted: overlayGranted,
+      notificationsGranted: notificationsGranted,
+      ignoringBatteryOptimizations: ignoringBattery,
+    );
+  }
+
+  Future<void> _refreshAndroidPermissions({
+    required bool activateOverlayIfGranted,
+  }) async {
+    if (_platform != OrbPlatform.android) return;
+    final gen = ++_androidPermissionCheckGen;
+    final previous = _androidPermissionsNotifier.value;
+    final next = await _readAndroidPermissions();
+    if (!mounted || gen != _androidPermissionCheckGen) return;
+
+    if (!next.overlayGranted) {
+      _overlayActivated = false;
+    }
+    final changed = previous != next;
+    _androidPermissionsNotifier.value = next;
+    if (changed) {
+      setState(() {});
+    }
+
+    if (activateOverlayIfGranted &&
+        _stage == _AppStage.orb &&
+        next.overlayGranted &&
+        (!previous.overlayGranted || !_overlayActivated)) {
+      await _activateOverlaySafely();
+    }
+  }
+
+  Future<void> _syncWindowPreferencesSafely() async {
+    await _setPanelPinnedSafely(_panelPinned);
+    await _setToastNotificationsEnabledSafely(_toastNotificationsEnabled);
+    await _setToastLayoutSafely(_toastLayout);
+    await _setOrbSizeSafely(_orbSize);
+    await _setToastFontScaleSafely(_toastFontScale);
+  }
+
+  Future<void> _activateOverlaySafely() async {
+    await _syncWindowPreferencesSafely();
+    try {
+      await _windowController.showCollapsedOrb();
+      _overlayActivated = true;
+    } catch (_) {
+      _overlayActivated = false;
+    }
+  }
+
   Future<void> _showOrbIfPermitted() async {
+    if (_platform == OrbPlatform.android) {
+      await _refreshAndroidPermissions(activateOverlayIfGranted: true);
+      return;
+    }
     try {
       final hasPermission = await _windowController.hasOverlayPermission();
       if (hasPermission) {
@@ -318,6 +437,47 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
       }
     } catch (_) {
       // Host window channel might not be registered in headless/widget tests.
+    }
+  }
+
+  Future<void> _openOverlaySettingsSafely() async {
+    try {
+      await _windowController.openOverlayPermissionSettings();
+    } catch (_) {
+      // Ignore missing host plugin in widget tests.
+    }
+  }
+
+  Future<void> _requestNotificationPermissionSafely() async {
+    if (_platform != OrbPlatform.android) return;
+    try {
+      final granted = await _windowController.requestNotificationPermission();
+      if (!mounted) return;
+      final updated = _androidPermissionsNotifier.value.copyWith(
+        notificationsGranted: granted,
+      );
+      if (updated != _androidPermissionsNotifier.value) {
+        _androidPermissionsNotifier.value = updated;
+        setState(() {});
+      }
+    } catch (_) {
+      // Denial or plugin unavailability must never block overlay operation.
+    }
+  }
+
+  Future<void> _openBatterySettingsSafely() async {
+    try {
+      await _windowController.openBatteryOptimizationSettings();
+    } catch (_) {
+      // Ignore missing host plugin in widget tests.
+    }
+  }
+
+  Future<void> _openAppDetailsSettingsSafely() async {
+    try {
+      await _windowController.openAppDetailsSettings();
+    } catch (_) {
+      // Ignore missing host plugin in widget tests.
     }
   }
 
@@ -370,6 +530,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   Future<void> _handleQuitApp() async {
+    _overlayActivated = false;
     _orbShellController.closeAndClear();
     _previewRepository.clearMemory();
     try {
@@ -405,6 +566,22 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   Future<void> _handleChannelSelected(EligibleChannel channel) async {
     await _persistSelectedChannel(channel);
     if (!mounted) return;
+    if (_platform == OrbPlatform.android) {
+      final permissions = await _readAndroidPermissions();
+      if (!mounted) return;
+      _androidPermissionsNotifier.value = permissions;
+      if (!permissions.overlayGranted) {
+        _overlayActivated = false;
+      }
+      setState(() {
+        _selectedChannel = channel;
+        _stage = _AppStage.orb;
+      });
+      if (permissions.overlayGranted) {
+        await _activateOverlaySafely();
+      }
+      return;
+    }
     setState(() {
       _selectedChannel = channel;
       _stage = _AppStage.orb;
@@ -425,6 +602,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   Future<void> _handleReauthenticate() async {
+    _overlayActivated = false;
     _orbShellController.closeAndClear();
     _previewRepository.clearMemory();
     await _identityStore.deleteSelectedChannel();
@@ -437,6 +615,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   Future<void> _handleReselectChannel() async {
+    _overlayActivated = false;
     _orbShellController.closeAndClear();
     _previewRepository.clearMemory();
     await _showMainWindowSafely();
@@ -447,6 +626,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   Future<void> _handleSignedOut() async {
+    _overlayActivated = false;
     _orbShellController.closeAndClear();
     _previewRepository.clearMemory();
     await _identityStore.deleteSelectedChannel();
@@ -459,6 +639,7 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   Future<void> _handleBackendChangedFromSettings() async {
+    _overlayActivated = false;
     _orbShellController.closeAndClear();
     _previewRepository.clearMemory();
     await _identityStore.deleteSelectedChannel();
@@ -550,42 +731,75 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
   }
 
   void _openSettingsSheet(BuildContext sheetHostContext) {
+    final isAndroid = _platform == OrbPlatform.android;
+    if (isAndroid) {
+      unawaited(_refreshAndroidPermissions(activateOverlayIfGranted: false));
+    }
     showModalBottomSheet<void>(
       context: sheetHostContext,
       isScrollControlled: true,
       builder: (BuildContext modalContext) {
-        return SessionSettingsSheet(
-          authRepository: _authRepository,
-          selectedChannel: _selectedChannel,
-          chatListLayout: _chatListLayout,
-          onChatListLayoutChanged: _handleChatListLayoutChanged,
-          isPanelPinned: _panelPinned,
-          onPanelPinnedChanged: _handlePanelPinnedChanged,
-          toastNotificationsEnabled: _toastNotificationsEnabled,
-          onToastNotificationsChanged: _handleToastNotificationsChanged,
-          maxVisibleToastCount: _maxVisibleToastCount,
-          onMaxVisibleToastCountChanged: _handleMaxVisibleToastCountChanged,
-          toastLayout: _toastLayout,
-          onToastLayoutChanged: _handleToastLayoutChanged,
-          orbSize: _orbSize,
-          onOrbSizeChanged: _handleOrbSizeChanged,
-          toastFontScale: _toastFontScale,
-          onToastFontScaleChanged: _handleToastFontScaleChanged,
-          onReselectChannel: () {
-            Navigator.of(modalContext).pop();
-            unawaited(_handleReselectChannel());
-          },
-          onSignedOut: () {
-            Navigator.of(modalContext).pop();
-            unawaited(_handleSignedOut());
-          },
-          onBackendChanged: () {
-            Navigator.of(modalContext).pop();
-            unawaited(_handleBackendChangedFromSettings());
-          },
-          onQuitApp: () {
-            Navigator.of(modalContext).pop();
-            unawaited(_handleQuitApp());
+        Widget buildSheet(AndroidSystemPermissions? androidPermissions) {
+          return SessionSettingsSheet(
+            authRepository: _authRepository,
+            selectedChannel: _selectedChannel,
+            chatListLayout: _chatListLayout,
+            onChatListLayoutChanged: _handleChatListLayoutChanged,
+            isPanelPinned: _panelPinned,
+            onPanelPinnedChanged: _handlePanelPinnedChanged,
+            toastNotificationsEnabled: _toastNotificationsEnabled,
+            onToastNotificationsChanged: _handleToastNotificationsChanged,
+            maxVisibleToastCount: _maxVisibleToastCount,
+            onMaxVisibleToastCountChanged: _handleMaxVisibleToastCountChanged,
+            toastLayout: _toastLayout,
+            onToastLayoutChanged: _handleToastLayoutChanged,
+            orbSize: _orbSize,
+            onOrbSizeChanged: _handleOrbSizeChanged,
+            toastFontScale: _toastFontScale,
+            onToastFontScaleChanged: _handleToastFontScaleChanged,
+            androidPermissions: androidPermissions,
+            onOpenOverlaySettings: isAndroid
+                ? () => unawaited(_openOverlaySettingsSafely())
+                : null,
+            onRequestNotificationPermission: isAndroid
+                ? () => unawaited(_requestNotificationPermissionSafely())
+                : null,
+            onOpenBatterySettings: isAndroid
+                ? () => unawaited(_openBatterySettingsSafely())
+                : null,
+            onOpenAppInfo: isAndroid
+                ? () => unawaited(_openAppDetailsSettingsSafely())
+                : null,
+            onReselectChannel: () {
+              Navigator.of(modalContext).pop();
+              unawaited(_handleReselectChannel());
+            },
+            onSignedOut: () {
+              Navigator.of(modalContext).pop();
+              unawaited(_handleSignedOut());
+            },
+            onBackendChanged: () {
+              Navigator.of(modalContext).pop();
+              unawaited(_handleBackendChangedFromSettings());
+            },
+            onQuitApp: () {
+              Navigator.of(modalContext).pop();
+              unawaited(_handleQuitApp());
+            },
+          );
+        }
+
+        if (!isAndroid) {
+          return buildSheet(null);
+        }
+        return ValueListenableBuilder<AndroidSystemPermissions>(
+          valueListenable: _androidPermissionsNotifier,
+          builder: (
+            BuildContext context,
+            AndroidSystemPermissions permissions,
+            Widget? _,
+          ) {
+            return buildSheet(permissions);
           },
         );
       },
@@ -719,40 +933,81 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
                               ),
                             ),
                           ),
-                        Positioned.fill(
-                          child: OrbShell(
-                            previewRepository: _previewRepository,
-                            windowController: _windowController,
-                            controller: _orbShellController,
-                            guildId: channel?.guildId,
-                            channelId: channel?.channelId,
-                            channelName: channel?.channelName,
-                            guildName: channel?.guildName,
-                            guildIconUrl: channel?.guildIconUrl,
-                            orbSize: Size.square(_orbSize),
-                            chatListLayout: _chatListLayout,
-                            onChatListLayoutChanged:
-                                _handleChatListLayoutChanged,
-                            panelPinned: _panelPinned,
-                            onPanelPinnedChanged: _handlePanelPinnedChanged,
-                            toastNotificationsEnabled:
-                                _toastNotificationsEnabled,
-                            onToastNotificationsChanged:
-                                _handleToastNotificationsChanged,
-                            maxVisibleToastCount: _maxVisibleToastCount,
-                            onMaxVisibleToastCountChanged:
-                                _handleMaxVisibleToastCountChanged,
-                            toastLayout: _toastLayout,
-                            onToastLayoutChanged: _handleToastLayoutChanged,
-                            toastFontScale: _toastFontScale,
-                            onExpandDirectionChanged:
-                                _handleExpandDirectionChanged,
-                            onReauthenticate: () =>
-                                unawaited(_handleReauthenticate()),
-                            onReselectChannel: () =>
-                                unawaited(_handleReselectChannel()),
+                        if (_platform == OrbPlatform.android &&
+                            !_androidPermissionsNotifier.value.overlayGranted)
+                          Positioned.fill(
+                            child: SafeArea(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  76,
+                                ),
+                                child: Center(
+                                  child: SingleChildScrollView(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 420,
+                                      ),
+                                      child: _AndroidOverlayPermissionCard(
+                                        permissions:
+                                            _androidPermissionsNotifier.value,
+                                        onOpenOverlaySettings: () => unawaited(
+                                          _openOverlaySettingsSafely(),
+                                        ),
+                                        onOpenAppInfo: () => unawaited(
+                                          _openAppDetailsSettingsSafely(),
+                                        ),
+                                        onRequestNotificationPermission: () =>
+                                            unawaited(
+                                          _requestNotificationPermissionSafely(),
+                                        ),
+                                        onOpenBatterySettings: () => unawaited(
+                                          _openBatterySettingsSafely(),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          Positioned.fill(
+                            child: OrbShell(
+                              previewRepository: _previewRepository,
+                              windowController: _windowController,
+                              controller: _orbShellController,
+                              guildId: channel?.guildId,
+                              channelId: channel?.channelId,
+                              channelName: channel?.channelName,
+                              guildName: channel?.guildName,
+                              guildIconUrl: channel?.guildIconUrl,
+                              orbSize: Size.square(_orbSize),
+                              chatListLayout: _chatListLayout,
+                              onChatListLayoutChanged:
+                                  _handleChatListLayoutChanged,
+                              panelPinned: _panelPinned,
+                              onPanelPinnedChanged: _handlePanelPinnedChanged,
+                              toastNotificationsEnabled:
+                                  _toastNotificationsEnabled,
+                              onToastNotificationsChanged:
+                                  _handleToastNotificationsChanged,
+                              maxVisibleToastCount: _maxVisibleToastCount,
+                              onMaxVisibleToastCountChanged:
+                                  _handleMaxVisibleToastCountChanged,
+                              toastLayout: _toastLayout,
+                              onToastLayoutChanged: _handleToastLayoutChanged,
+                              toastFontScale: _toastFontScale,
+                              onExpandDirectionChanged:
+                                  _handleExpandDirectionChanged,
+                              onReauthenticate: () =>
+                                  unawaited(_handleReauthenticate()),
+                              onReselectChannel: () =>
+                                  unawaited(_handleReselectChannel()),
+                            ),
                           ),
-                        ),
                       ],
                     );
                   },
@@ -760,6 +1015,171 @@ class _DiscordOrbAppState extends State<DiscordOrbApp> {
               );
           }
         },
+      ),
+    );
+  }
+}
+
+class _AndroidOverlayPermissionCard extends StatelessWidget {
+  const _AndroidOverlayPermissionCard({
+    required this.permissions,
+    required this.onOpenOverlaySettings,
+    required this.onOpenAppInfo,
+    required this.onRequestNotificationPermission,
+    required this.onOpenBatterySettings,
+  });
+
+  final AndroidSystemPermissions permissions;
+  final VoidCallback onOpenOverlaySettings;
+  final VoidCallback onOpenAppInfo;
+  final VoidCallback onRequestNotificationPermission;
+  final VoidCallback onOpenBatterySettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Card(
+      key: DiscordOrbApp.overlayPermissionCardKey,
+      elevation: 4,
+      color: colorScheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.layers_outlined,
+                  size: 26,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '다른 앱 위에 표시 권한 필요',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '플로팅 Discord Orb를 다른 앱 위에 띄우려면 오버레이 권한을 허용해 주세요. '
+              '설정에서 허용 후 앱으로 돌아오면 오브가 자동으로 활성화됩니다.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              key: DiscordOrbApp.openOverlaySettingsButtonKey,
+              onPressed: onOpenOverlaySettings,
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open Overlay Settings'),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color:
+                    colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    '제한된 설정 (Restricted Settings) 안내',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Android 13+ 직접 설치(APK)에서 토글이 비활성화된 경우:\n'
+                    '앱 정보 → 우상단 ⋮ → 제한된 설정 허용',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: DiscordOrbApp.openAppInfoButtonKey,
+                    onPressed: onOpenAppInfo,
+                    icon: const Icon(Icons.info_outline, size: 18),
+                    label: const Text('Open App Info'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Divider(
+              height: 1,
+              color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.notifications_outlined,
+                  size: 16,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    permissions.notificationsGranted
+                        ? 'Notifications: Allowed'
+                        : 'Notifications: Denied (optional)',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                if (!permissions.notificationsGranted)
+                  TextButton(
+                    key: DiscordOrbApp.onboardingNotificationButtonKey,
+                    onPressed: onRequestNotificationPermission,
+                    child: const Text('Allow'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.battery_saver_outlined,
+                  size: 16,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    permissions.ignoringBatteryOptimizations
+                        ? 'Battery: Unrestricted'
+                        : 'Battery: Optimized',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  key: DiscordOrbApp.onboardingBatterySettingsButtonKey,
+                  onPressed: onOpenBatterySettings,
+                  child: const Text('Battery Settings'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

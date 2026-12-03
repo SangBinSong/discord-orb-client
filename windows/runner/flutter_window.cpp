@@ -14,7 +14,13 @@
 namespace {
 
 constexpr char kWindowChannelName[] = "discord_orb/window";
-constexpr double kCollapsedOrbSizeLogical = 80.0;
+constexpr double kMinOrbSizeLogical = 44.0;
+constexpr double kMaxOrbSizeLogical = 80.0;
+constexpr double kDefaultOrbSizeLogical = 56.0;
+constexpr double kCollapsedOrbPaddingLogical = 24.0;
+constexpr double kMinToastFontScale = 0.85;
+constexpr double kMaxToastFontScale = 1.30;
+constexpr double kDefaultToastFontScale = 1.0;
 constexpr double kMainWindowWidthLogical = 480.0;
 constexpr double kMainWindowHeightLogical = 680.0;
 constexpr double kMinExpandedWidthLogical = 260.0;
@@ -301,6 +307,58 @@ void FlutterWindow::HandleWindowMethodCall(
     result->Success();
     return;
   }
+  if (method == "setOrbSize") {
+    std::optional<double> size;
+    if (const auto* args =
+            call.arguments()
+                ? std::get_if<flutter::EncodableMap>(call.arguments())
+                : nullptr) {
+      size = TryGetDoubleArg(*args, "size");
+    } else if (call.arguments()) {
+      if (const auto* v = std::get_if<double>(call.arguments())) {
+        size = *v;
+      } else if (const auto* v = std::get_if<int32_t>(call.arguments())) {
+        size = static_cast<double>(*v);
+      } else if (const auto* v = std::get_if<int64_t>(call.arguments())) {
+        size = static_cast<double>(*v);
+      }
+    }
+    if (!size.has_value() || !std::isfinite(*size)) {
+      result->Error("invalid_arguments",
+                    "setOrbSize requires a finite numeric size argument");
+      return;
+    }
+    SetOrbSize(*size);
+    result->Success();
+    return;
+  }
+  if (method == "setToastFontScale") {
+    std::optional<double> scale;
+    if (const auto* args =
+            call.arguments()
+                ? std::get_if<flutter::EncodableMap>(call.arguments())
+                : nullptr) {
+      scale = TryGetDoubleArg(*args, "scale");
+    } else if (call.arguments()) {
+      if (const auto* v = std::get_if<double>(call.arguments())) {
+        scale = *v;
+      } else if (const auto* v = std::get_if<int32_t>(call.arguments())) {
+        scale = static_cast<double>(*v);
+      } else if (const auto* v = std::get_if<int64_t>(call.arguments())) {
+        scale = static_cast<double>(*v);
+      }
+    }
+    if (!scale.has_value() || !std::isfinite(*scale)) {
+      result->Error(
+          "invalid_arguments",
+          "setToastFontScale requires a finite numeric scale argument");
+      return;
+    }
+    toast_font_scale_ =
+        (std::min)((std::max)(*scale, kMinToastFontScale), kMaxToastFontScale);
+    result->Success();
+    return;
+  }
   if (method == "quitApp") {
     result->Success();
     QuitApp();
@@ -415,6 +473,57 @@ void FlutterWindow::ShowMainWindow() {
   ::SetFocus(hwnd);
 }
 
+void FlutterWindow::SetOrbSize(double size_logical) {
+  double clamped = std::isfinite(size_logical)
+                       ? (std::min)((std::max)(size_logical, kMinOrbSizeLogical),
+                                    kMaxOrbSizeLogical)
+                       : kDefaultOrbSizeLogical;
+  double old_window_logical = collapsed_orb_size_logical_;
+  orb_diameter_logical_ = clamped;
+  collapsed_orb_size_logical_ = clamped + kCollapsedOrbPaddingLogical;
+  if (old_window_logical == collapsed_orb_size_logical_) {
+    return;
+  }
+
+  HWND hwnd = GetHandle();
+  if (!hwnd || !is_overlay_mode_) {
+    return;
+  }
+
+  HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  double scale = GetScaleFactorForMonitor(monitor);
+  RECT work_area = GetMonitorWorkArea(hwnd);
+  int new_orb_size =
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
+
+  if (!is_expanded_ && !is_toast_showing_) {
+    RECT current_rect{};
+    if (::GetWindowRect(hwnd, &current_rect)) {
+      int old_width = current_rect.right - current_rect.left;
+      int old_height = current_rect.bottom - current_rect.top;
+      int desired_x = current_rect.left - (new_orb_size - old_width) / 2;
+      int desired_y = current_rect.top - (new_orb_size - old_height) / 2;
+      RECT clamped_rect = ClampRectToWorkArea(desired_x, desired_y, new_orb_size,
+                                              new_orb_size, work_area);
+      collapsed_origin_.x = clamped_rect.left;
+      collapsed_origin_.y = clamped_rect.top;
+      has_collapsed_origin_ = true;
+      ::SetWindowPos(hwnd, HWND_TOPMOST, clamped_rect.left, clamped_rect.top,
+                     clamped_rect.right - clamped_rect.left,
+                     clamped_rect.bottom - clamped_rect.top, SWP_NOACTIVATE);
+    }
+  } else if (has_collapsed_origin_) {
+    int old_orb_size =
+        static_cast<int>(std::lround(old_window_logical * scale));
+    int desired_x = collapsed_origin_.x - (new_orb_size - old_orb_size) / 2;
+    int desired_y = collapsed_origin_.y - (new_orb_size - old_orb_size) / 2;
+    RECT clamped_rect = ClampRectToWorkArea(desired_x, desired_y, new_orb_size,
+                                            new_orb_size, work_area);
+    collapsed_origin_.x = clamped_rect.left;
+    collapsed_origin_.y = clamped_rect.top;
+  }
+}
+
 void FlutterWindow::ShowCollapsedOrb() {
   HWND hwnd = GetHandle();
   if (!hwnd) {
@@ -433,7 +542,7 @@ void FlutterWindow::ShowCollapsedOrb() {
   RECT work_area = GetMonitorWorkArea(hwnd);
 
   int orb_size =
-      static_cast<int>(std::lround(kCollapsedOrbSizeLogical * scale));
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
   int margin = static_cast<int>(std::lround(kDefaultMarginLogical * scale));
 
   int desired_x =
@@ -469,7 +578,7 @@ std::string FlutterWindow::ExpandPanel(double width, double height) {
   RECT work_area = GetMonitorWorkArea(hwnd);
 
   int orb_size =
-      static_cast<int>(std::lround(kCollapsedOrbSizeLogical * scale));
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
   int margin = static_cast<int>(std::lround(kDefaultMarginLogical * scale));
 
   if (is_toast_showing_ && did_move_while_expanded_) {
@@ -545,7 +654,7 @@ std::string FlutterWindow::ShowToastOverlay(double width, double height) {
   RECT work_area = GetMonitorWorkArea(hwnd);
 
   int orb_size =
-      static_cast<int>(std::lround(kCollapsedOrbSizeLogical * scale));
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
   int margin = static_cast<int>(std::lround(kDefaultMarginLogical * scale));
 
   if (is_toast_showing_ && did_move_while_expanded_) {
@@ -565,8 +674,8 @@ std::string FlutterWindow::ShowToastOverlay(double width, double height) {
     }
   }
 
-  double logical_width = (std::max)(width, kCollapsedOrbSizeLogical);
-  double logical_height = (std::max)(height, kCollapsedOrbSizeLogical);
+  double logical_width = (std::max)(width, collapsed_orb_size_logical_);
+  double logical_height = (std::max)(height, collapsed_orb_size_logical_);
   int max_work_width = static_cast<int>(work_area.right - work_area.left);
   int max_work_height = static_cast<int>(work_area.bottom - work_area.top);
   int toast_width = (std::min)(
@@ -746,7 +855,7 @@ bool FlutterWindow::IsPointInOrbDragRegion(HWND hwnd, POINT screen_pt) const {
   HMONITOR monitor = ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
   double scale = GetScaleFactorForMonitor(monitor);
   int orb_size =
-      static_cast<int>(std::lround(kCollapsedOrbSizeLogical * scale));
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
   if (screen_pt.x < rect.right - orb_size || screen_pt.x > rect.right) {
     return false;
   }
@@ -768,7 +877,7 @@ void FlutterWindow::SyncCollapsedOriginFromWindow(HWND hwnd) {
   double scale = GetScaleFactorForMonitor(monitor);
   RECT work_area = GetMonitorWorkArea(hwnd);
   int orb_size =
-      static_cast<int>(std::lround(kCollapsedOrbSizeLogical * scale));
+      static_cast<int>(std::lround(collapsed_orb_size_logical_ * scale));
 
   bool is_large_overlay = is_expanded_ || is_toast_showing_;
   int raw_x = is_large_overlay ? (current_rect.right - orb_size)

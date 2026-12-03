@@ -37,6 +37,7 @@ class FlutterWindow : public Win32Window {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   void ShowMainWindow();
   void ShowCollapsedOrb();
+  void SetOrbSize(double size_logical);
   std::string ExpandPanel(double width, double height);
   std::string ShowToastOverlay(double width, double height);
   void StartOrbDrag();
@@ -71,6 +72,9 @@ class FlutterWindow : public Win32Window {
   bool is_panel_pinned_ = true;
   bool is_toast_notifications_enabled_ = true;
   bool is_compact_toast_layout_ = false;
+  double orb_diameter_logical_ = 56.0;
+  double collapsed_orb_size_logical_ = 80.0;
+  double toast_font_scale_ = 1.0;
   bool expanded_above_ = false;
   bool is_native_dragging_ = false;
   bool did_move_while_expanded_ = false;

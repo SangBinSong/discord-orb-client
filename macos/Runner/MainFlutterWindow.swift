@@ -3,7 +3,13 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private static let channelName = "discord_orb/window"
-  private static let collapsedOrbSize = NSSize(width: 80, height: 80)
+  private static let minOrbDiameter: CGFloat = 44
+  private static let maxOrbDiameter: CGFloat = 80
+  private static let defaultOrbDiameter: CGFloat = 56
+  private static let collapsedOrbPadding: CGFloat = 24
+  private static let minToastFontScale: CGFloat = 0.85
+  private static let maxToastFontScale: CGFloat = 1.30
+  private static let defaultToastFontScale: CGFloat = 1.0
   private static let mainWindowSize = NSSize(width: 480, height: 680)
   private static let minExpandedSize = NSSize(width: 260, height: 240)
   private static let maxExpandedSize = NSSize(width: 720, height: 800)
@@ -53,6 +59,12 @@ class MainFlutterWindow: NSWindow {
   private var isPanelPinned: Bool = true
   private var isToastNotificationsEnabled: Bool = true
   private var isCompactToastLayout: Bool = false
+  private var orbDiameter: CGFloat = MainFlutterWindow.defaultOrbDiameter
+  private var toastFontScale: CGFloat = MainFlutterWindow.defaultToastFontScale
+  private var collapsedOrbSize: NSSize {
+    let side = orbDiameter + Self.collapsedOrbPadding
+    return NSSize(width: side, height: side)
+  }
   private var isProgrammaticFrameUpdate = false
   private var currentExpandDirection: ExpandDirection = .below
   private var persistedExpandedSize: NSSize?
@@ -336,12 +348,16 @@ class MainFlutterWindow: NSWindow {
       let maxVisible = (args["maxVisibleCount"] as? NSNumber)?.intValue ?? 3
       let channelName = args["channelName"] as? String
       let compact = (args["compact"] as? Bool) ?? isCompactToastLayout
+      if let rawScale = (args["fontScale"] as? NSNumber)?.doubleValue, rawScale.isFinite {
+        toastFontScale = Self.clampToastFontScale(CGFloat(rawScale))
+      }
       isCompactToastLayout = compact
       updateNativeToastStack(
         rawMessages: rawMessages,
         maxVisibleCount: maxVisible,
         channelName: channelName,
-        compact: compact
+        compact: compact,
+        fontScale: toastFontScale
       )
       result(nil)
     case "hideToastStack":
@@ -394,7 +410,51 @@ class MainFlutterWindow: NSWindow {
       toastPanel?.updateCompact(
         compact,
         anchorOrigin: currentCollapsedAnchorOrigin(),
-        orbSize: Self.collapsedOrbSize,
+        orbSize: collapsedOrbSize,
+        visibleFrame: activeVisibleFrame()
+      )
+      result(nil)
+    case "setOrbSize":
+      let rawSize: Double?
+      if let args = call.arguments as? [String: Any] {
+        rawSize = (args["size"] as? NSNumber)?.doubleValue
+      } else {
+        rawSize = (call.arguments as? NSNumber)?.doubleValue
+      }
+      guard let size = rawSize, size.isFinite else {
+        result(
+          FlutterError(
+            code: "invalid_arguments",
+            message: "setOrbSize requires a finite numeric size argument",
+            details: nil
+          )
+        )
+        return
+      }
+      applyOrbSize(size)
+      result(nil)
+    case "setToastFontScale":
+      let rawScale: Double?
+      if let args = call.arguments as? [String: Any] {
+        rawScale = (args["scale"] as? NSNumber)?.doubleValue
+      } else {
+        rawScale = (call.arguments as? NSNumber)?.doubleValue
+      }
+      guard let scale = rawScale, scale.isFinite else {
+        result(
+          FlutterError(
+            code: "invalid_arguments",
+            message: "setToastFontScale requires a finite numeric scale argument",
+            details: nil
+          )
+        )
+        return
+      }
+      toastFontScale = Self.clampToastFontScale(CGFloat(scale))
+      toastPanel?.updateFontScale(
+        toastFontScale,
+        anchorOrigin: currentCollapsedAnchorOrigin(),
+        orbSize: collapsedOrbSize,
         visibleFrame: activeVisibleFrame()
       )
       result(nil)
@@ -462,6 +522,52 @@ class MainFlutterWindow: NSWindow {
     makeKeyAndOrderFront(nil)
   }
 
+  private static func clampOrbDiameter(_ size: CGFloat) -> CGFloat {
+    guard size.isFinite else { return defaultOrbDiameter }
+    return min(max(size, minOrbDiameter), maxOrbDiameter)
+  }
+
+  private static func clampToastFontScale(_ scale: CGFloat) -> CGFloat {
+    guard scale.isFinite else { return defaultToastFontScale }
+    return min(max(scale, minToastFontScale), maxToastFontScale)
+  }
+
+  private func applyOrbSize(_ rawSize: Double) {
+    let clamped = Self.clampOrbDiameter(CGFloat(rawSize))
+    let oldSize = collapsedOrbSize
+    orbDiameter = clamped
+    let newSize = collapsedOrbSize
+    guard oldSize != newSize else { return }
+
+    if isOverlayMode && !isExpanded && !isToastShowing {
+      let currentFrame = frame
+      let dx = (newSize.width - currentFrame.width) / 2
+      let dy = (newSize.height - currentFrame.height) / 2
+      let desired = NSRect(
+        x: currentFrame.origin.x - dx,
+        y: currentFrame.origin.y - dy,
+        width: newSize.width,
+        height: newSize.height
+      )
+      let clampedFrame = clampFrameToVisibleScreen(desired)
+      collapsedOrigin = clampedFrame.origin
+      performProgrammaticFrameUpdate {
+        setFrame(clampedFrame, display: true, animate: false)
+      }
+      repositionToastPanelIfVisible()
+    } else if let origin = collapsedOrigin {
+      let dx = (newSize.width - oldSize.width) / 2
+      let dy = (newSize.height - oldSize.height) / 2
+      let desired = NSRect(
+        x: origin.x - dx,
+        y: origin.y - dy,
+        width: newSize.width,
+        height: newSize.height
+      )
+      collapsedOrigin = clampFrameToVisibleScreen(desired).origin
+    }
+  }
+
   private func showCollapsedOrbWindow() {
     if isOverlayMode && (isExpanded || isToastShowing) {
       if didMoveWhileExpanded ||
@@ -470,7 +576,7 @@ class MainFlutterWindow: NSWindow {
       }
     }
     configureOverlayWindow()
-    let targetSize = Self.collapsedOrbSize
+    let targetSize = collapsedOrbSize
     let origin = collapsedOrigin ?? defaultCollapsedOrigin(for: targetSize)
     let targetFrame = clampFrameToVisibleScreen(NSRect(origin: origin, size: targetSize))
 
@@ -509,14 +615,14 @@ class MainFlutterWindow: NSWindow {
   }
 
   private func currentCollapsedAnchorOrigin() -> NSPoint {
-    if isOverlayMode && !isExpanded && !isToastShowing && frame.size == Self.collapsedOrbSize {
+    if isOverlayMode && !isExpanded && !isToastShowing && frame.size == collapsedOrbSize {
       collapsedOrigin = frame.origin
       return frame.origin
     }
     if let existing = collapsedOrigin {
       return existing
     }
-    let fallback = defaultCollapsedOrigin(for: Self.collapsedOrbSize)
+    let fallback = defaultCollapsedOrigin(for: collapsedOrbSize)
     collapsedOrigin = fallback
     return fallback
   }
@@ -525,7 +631,8 @@ class MainFlutterWindow: NSWindow {
     rawMessages: [[String: Any]],
     maxVisibleCount: Int,
     channelName: String?,
-    compact: Bool
+    compact: Bool,
+    fontScale: CGFloat
   ) {
     guard isOverlayMode, !isExpanded else {
       toastPanel?.hide(animated: false)
@@ -559,8 +666,9 @@ class MainFlutterWindow: NSWindow {
       messages: payloads,
       maxVisibleCount: clampedMax,
       compact: compact,
+      fontScale: fontScale,
       anchorOrigin: anchorOrigin,
-      orbSize: Self.collapsedOrbSize,
+      orbSize: collapsedOrbSize,
       visibleFrame: activeVisibleFrame()
     )
   }
@@ -571,7 +679,7 @@ class MainFlutterWindow: NSWindow {
     }
     panel.reposition(
       anchorOrigin: currentCollapsedAnchorOrigin(),
-      orbSize: Self.collapsedOrbSize,
+      orbSize: collapsedOrbSize,
       visibleFrame: activeVisibleFrame()
     )
   }
@@ -604,19 +712,19 @@ class MainFlutterWindow: NSWindow {
         syncCollapsedOriginFromCurrentFrame()
       }
     } else if !isExpanded {
-      if frame.size == Self.collapsedOrbSize {
+      if frame.size == collapsedOrbSize {
         collapsedOrigin = frame.origin
       } else if collapsedOrigin == nil {
-        collapsedOrigin = defaultCollapsedOrigin(for: Self.collapsedOrbSize)
+        collapsedOrigin = defaultCollapsedOrigin(for: collapsedOrbSize)
       }
     }
 
     let targetSize = clampExpandedSize(persistedExpandedSize ?? size)
-    let anchorOrigin = collapsedOrigin ?? defaultCollapsedOrigin(for: Self.collapsedOrbSize)
+    let anchorOrigin = collapsedOrigin ?? defaultCollapsedOrigin(for: collapsedOrbSize)
 
     let direction: ExpandDirection
     if let visible = activeVisibleFrame() {
-      let spaceBelow = (anchorOrigin.y + Self.collapsedOrbSize.height) - visible.minY
+      let spaceBelow = (anchorOrigin.y + collapsedOrbSize.height) - visible.minY
       let spaceAbove = visible.maxY - anchorOrigin.y
       if spaceBelow >= targetSize.height {
         direction = .below
@@ -631,9 +739,9 @@ class MainFlutterWindow: NSWindow {
 
     let desiredY = direction == .above
       ? anchorOrigin.y
-      : anchorOrigin.y + Self.collapsedOrbSize.height - targetSize.height
+      : anchorOrigin.y + collapsedOrbSize.height - targetSize.height
     let desiredFrame = NSRect(
-      x: anchorOrigin.x + Self.collapsedOrbSize.width - targetSize.width,
+      x: anchorOrigin.x + collapsedOrbSize.width - targetSize.width,
       y: desiredY,
       width: targetSize.width,
       height: targetSize.height
@@ -668,30 +776,30 @@ class MainFlutterWindow: NSWindow {
         syncCollapsedOriginFromCurrentFrame()
       }
     } else if !isExpanded {
-      if frame.size == Self.collapsedOrbSize {
+      if frame.size == collapsedOrbSize {
         collapsedOrigin = frame.origin
       } else if collapsedOrigin == nil {
-        collapsedOrigin = defaultCollapsedOrigin(for: Self.collapsedOrbSize)
+        collapsedOrigin = defaultCollapsedOrigin(for: collapsedOrbSize)
       }
     }
 
     let targetSize: NSSize
     if let visible = activeVisibleFrame() {
       targetSize = NSSize(
-        width: min(max(size.width, Self.collapsedOrbSize.width), visible.width),
-        height: min(max(size.height, Self.collapsedOrbSize.height), visible.height)
+        width: min(max(size.width, collapsedOrbSize.width), visible.width),
+        height: min(max(size.height, collapsedOrbSize.height), visible.height)
       )
     } else {
       targetSize = NSSize(
-        width: max(size.width, Self.collapsedOrbSize.width),
-        height: max(size.height, Self.collapsedOrbSize.height)
+        width: max(size.width, collapsedOrbSize.width),
+        height: max(size.height, collapsedOrbSize.height)
       )
     }
-    let anchorOrigin = collapsedOrigin ?? defaultCollapsedOrigin(for: Self.collapsedOrbSize)
+    let anchorOrigin = collapsedOrigin ?? defaultCollapsedOrigin(for: collapsedOrbSize)
 
     let direction: ExpandDirection
     if let visible = activeVisibleFrame() {
-      let spaceBelow = (anchorOrigin.y + Self.collapsedOrbSize.height) - visible.minY
+      let spaceBelow = (anchorOrigin.y + collapsedOrbSize.height) - visible.minY
       let spaceAbove = visible.maxY - anchorOrigin.y
       if spaceBelow >= targetSize.height {
         direction = .below
@@ -706,9 +814,9 @@ class MainFlutterWindow: NSWindow {
 
     let desiredY = direction == .above
       ? anchorOrigin.y
-      : anchorOrigin.y + Self.collapsedOrbSize.height - targetSize.height
+      : anchorOrigin.y + collapsedOrbSize.height - targetSize.height
     let desiredFrame = NSRect(
-      x: anchorOrigin.x + Self.collapsedOrbSize.width - targetSize.width,
+      x: anchorOrigin.x + collapsedOrbSize.width - targetSize.width,
       y: desiredY,
       width: targetSize.width,
       height: targetSize.height
@@ -755,15 +863,15 @@ class MainFlutterWindow: NSWindow {
     }
     let width = frame.width
     let height = frame.height
-    let inRightBand = pointInWindow.x >= width - Self.collapsedOrbSize.width &&
+    let inRightBand = pointInWindow.x >= width - collapsedOrbSize.width &&
       pointInWindow.x <= width
     guard inRightBand else {
       return false
     }
     if currentExpandDirection == .above {
-      return pointInWindow.y >= 0 && pointInWindow.y <= Self.collapsedOrbSize.height
+      return pointInWindow.y >= 0 && pointInWindow.y <= collapsedOrbSize.height
     }
-    return pointInWindow.y >= height - Self.collapsedOrbSize.height &&
+    return pointInWindow.y >= height - collapsedOrbSize.height &&
       pointInWindow.y <= height
   }
 
@@ -926,16 +1034,16 @@ class MainFlutterWindow: NSWindow {
     if isExpanded || isToastShowing {
       let y = currentExpandDirection == .above
         ? frame.minY
-        : frame.maxY - Self.collapsedOrbSize.height
+        : frame.maxY - collapsedOrbSize.height
       rawOrigin = NSPoint(
-        x: frame.maxX - Self.collapsedOrbSize.width,
+        x: frame.maxX - collapsedOrbSize.width,
         y: y
       )
     } else {
       rawOrigin = frame.origin
     }
     let clampedOrbFrame = clampFrameToVisibleScreen(
-      NSRect(origin: rawOrigin, size: Self.collapsedOrbSize)
+      NSRect(origin: rawOrigin, size: collapsedOrbSize)
     )
     collapsedOrigin = clampedOrbFrame.origin
   }
@@ -1045,7 +1153,7 @@ class MainFlutterWindow: NSWindow {
     toastPanel?.updateCompact(
       isCompactToastLayout,
       anchorOrigin: currentCollapsedAnchorOrigin(),
-      orbSize: Self.collapsedOrbSize,
+      orbSize: collapsedOrbSize,
       visibleFrame: activeVisibleFrame()
     )
     notifyToastLayoutToggled(compact: isCompactToastLayout)
@@ -1252,6 +1360,7 @@ private final class OrbToastPanel: NSPanel {
   private var currentMessages: [OrbToastPayload] = []
   private var currentMaxVisibleCount: Int = 3
   private var currentCompact: Bool = false
+  private var currentFontScale: CGFloat = 1.0
   private var currentDirection: Direction = .below
   private var hideGeneration: Int = 0
   private var _isShowingToast = false
@@ -1307,14 +1416,17 @@ private final class OrbToastPanel: NSPanel {
     messages: [OrbToastPayload],
     maxVisibleCount: Int,
     compact: Bool,
+    fontScale: CGFloat,
     anchorOrigin: NSPoint,
     orbSize: NSSize,
     visibleFrame: NSRect?
   ) {
     let clampedMax = min(max(maxVisibleCount, 1), 5)
+    let clampedScale = Self.clampFontScale(fontScale)
     currentMessages = messages
     currentMaxVisibleCount = clampedMax
     currentCompact = compact
+    currentFontScale = clampedScale
     hideGeneration += 1
 
     let visibleCount = min(messages.count, clampedMax)
@@ -1322,7 +1434,8 @@ private final class OrbToastPanel: NSPanel {
     let totalHeight = computeTotalHeight(
       visibleCount: visibleCount,
       overflowCount: overflowCount,
-      compact: compact
+      compact: compact,
+      fontScale: clampedScale
     )
 
     let (targetFrame, direction) = computeFrameAndDirection(
@@ -1339,6 +1452,7 @@ private final class OrbToastPanel: NSPanel {
       messages: messages,
       maxVisibleCount: clampedMax,
       compact: compact,
+      fontScale: clampedScale,
       direction: direction,
       panelSize: targetFrame.size
     )
@@ -1378,6 +1492,27 @@ private final class OrbToastPanel: NSPanel {
       messages: currentMessages,
       maxVisibleCount: currentMaxVisibleCount,
       compact: compact,
+      fontScale: currentFontScale,
+      anchorOrigin: anchorOrigin,
+      orbSize: orbSize,
+      visibleFrame: visibleFrame
+    )
+  }
+
+  func updateFontScale(
+    _ fontScale: CGFloat,
+    anchorOrigin: NSPoint,
+    orbSize: NSSize,
+    visibleFrame: NSRect?
+  ) {
+    let clampedScale = Self.clampFontScale(fontScale)
+    currentFontScale = clampedScale
+    guard _isShowingToast, !currentMessages.isEmpty else { return }
+    update(
+      messages: currentMessages,
+      maxVisibleCount: currentMaxVisibleCount,
+      compact: currentCompact,
+      fontScale: clampedScale,
       anchorOrigin: anchorOrigin,
       orbSize: orbSize,
       visibleFrame: visibleFrame
@@ -1391,7 +1526,8 @@ private final class OrbToastPanel: NSPanel {
     let totalHeight = computeTotalHeight(
       visibleCount: visibleCount,
       overflowCount: overflowCount,
-      compact: currentCompact
+      compact: currentCompact,
+      fontScale: currentFontScale
     )
     let (targetFrame, direction) = computeFrameAndDirection(
       panelHeight: totalHeight,
@@ -1407,6 +1543,7 @@ private final class OrbToastPanel: NSPanel {
         messages: currentMessages,
         maxVisibleCount: currentMaxVisibleCount,
         compact: currentCompact,
+        fontScale: currentFontScale,
         direction: direction,
         panelSize: targetFrame.size
       )
@@ -1460,18 +1597,38 @@ private final class OrbToastPanel: NSPanel {
     inMemoryAvatars.removeAll()
   }
 
+  private static func clampFontScale(_ scale: CGFloat) -> CGFloat {
+    guard scale.isFinite else { return 1.0 }
+    return min(max(scale, 0.85), 1.30)
+  }
+
+  private func scaledCardHeight(compact: Bool, fontScale: CGFloat) -> CGFloat {
+    let s = Self.clampFontScale(fontScale)
+    if compact {
+      return ceil(Self.compactCardHeight + ((s - 1.0) * 32.0))
+    }
+    return ceil(Self.standardCardHeight + ((s - 1.0) * 62.0))
+  }
+
+  private func scaledBadgeRowHeight(fontScale: CGFloat) -> CGFloat {
+    let s = Self.clampFontScale(fontScale)
+    return ceil(Self.badgeRowHeight + ((s - 1.0) * 24.0))
+  }
+
   private func computeTotalHeight(
     visibleCount: Int,
     overflowCount: Int,
-    compact: Bool
+    compact: Bool,
+    fontScale: CGFloat
   ) -> CGFloat {
-    let cardH = compact ? Self.compactCardHeight : Self.standardCardHeight
+    let cardH = scaledCardHeight(compact: compact, fontScale: fontScale)
+    let badgeRowH = scaledBadgeRowHeight(fontScale: fontScale)
     guard visibleCount > 0 else { return cardH + (Self.outerPadding * 2) }
     let cardsHeight = CGFloat(visibleCount) * cardH +
       CGFloat(max(0, visibleCount - 1)) * Self.cardSpacing
     let stackedDepth = min(Self.maxOverflowLayers, max(0, overflowCount))
     let overflowHeight: CGFloat = stackedDepth > 0
-      ? (CGFloat(stackedDepth) * Self.overflowStepY) + Self.badgeRowHeight
+      ? (CGFloat(stackedDepth) * Self.overflowStepY) + badgeRowH
       : 0
     return cardsHeight + overflowHeight + (Self.outerPadding * 2)
   }
@@ -1518,6 +1675,7 @@ private final class OrbToastPanel: NSPanel {
     messages: [OrbToastPayload],
     maxVisibleCount: Int,
     compact: Bool,
+    fontScale: CGFloat,
     direction: Direction,
     panelSize: NSSize
   ) {
@@ -1533,7 +1691,8 @@ private final class OrbToastPanel: NSPanel {
     let isAbove = direction == .above
     let orderedVisible = isAbove ? Array(visible.reversed()) : visible
 
-    let cardHeight = compact ? Self.compactCardHeight : Self.standardCardHeight
+    let cardHeight = scaledCardHeight(compact: compact, fontScale: fontScale)
+    let badgeRowH = scaledBadgeRowHeight(fontScale: fontScale)
     let cornerRadius = compact ? Self.compactCornerRadius : Self.standardCornerRadius
     let cardWidth = panelSize.width - (Self.outerPadding * 2)
     let totalPeek = CGFloat(stackedDepth) * Self.overflowStepY
@@ -1543,16 +1702,18 @@ private final class OrbToastPanel: NSPanel {
       let badgeRow = buildOverflowBadgeRow(
         overflowCount: overflowCount,
         isAbove: true,
-        width: cardWidth
+        width: cardWidth,
+        rowHeight: badgeRowH,
+        fontScale: fontScale
       )
       badgeRow.frame = NSRect(
         x: Self.outerPadding,
         y: cursorY,
         width: cardWidth,
-        height: Self.badgeRowHeight
+        height: badgeRowH
       )
       root.addSubview(badgeRow)
-      cursorY += Self.badgeRowHeight
+      cursorY += badgeRowH
 
       // Add deepest tucked card-back layers first so front card renders on top.
       for depth in stride(from: stackedDepth, through: 1, by: -1) {
@@ -1606,6 +1767,7 @@ private final class OrbToastPanel: NSPanel {
         ),
         payload: payload,
         compact: compact,
+        fontScale: fontScale,
         onTap: onTap,
         onDismiss: onDismiss
       )
@@ -1625,13 +1787,15 @@ private final class OrbToastPanel: NSPanel {
       let badgeRow = buildOverflowBadgeRow(
         overflowCount: overflowCount,
         isAbove: false,
-        width: cardWidth
+        width: cardWidth,
+        rowHeight: badgeRowH,
+        fontScale: fontScale
       )
       badgeRow.frame = NSRect(
         x: Self.outerPadding,
         y: cursorY,
         width: cardWidth,
-        height: Self.badgeRowHeight
+        height: badgeRowH
       )
       root.addSubview(badgeRow)
     }
@@ -1664,24 +1828,27 @@ private final class OrbToastPanel: NSPanel {
   private func buildOverflowBadgeRow(
     overflowCount: Int,
     isAbove: Bool,
-    width: CGFloat
+    width: CGFloat,
+    rowHeight: CGFloat,
+    fontScale: CGFloat
   ) -> NSView {
+    let scale = Self.clampFontScale(fontScale)
     let container = _ToastTapView(
-      frame: NSRect(x: 0, y: 0, width: width, height: Self.badgeRowHeight),
+      frame: NSRect(x: 0, y: 0, width: width, height: rowHeight),
       onTap: onTap
     )
     container.wantsLayer = true
 
     let badgeText = "+\(overflowCount) more"
-    let badgeFont = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+    let badgeFont = NSFont.systemFont(ofSize: 10.5 * scale, weight: .semibold)
     let textSize = (badgeText as NSString).size(withAttributes: [.font: badgeFont])
     let badgeWidth = ceil(textSize.width) + 16
-    let badgeHeight: CGFloat = 18
+    let badgeHeight = min(rowHeight, max(18, ceil(textSize.height) + 6))
 
     let badgeView = _FlippedContainerView(
       frame: NSRect(
         x: width - badgeWidth - 2,
-        y: isAbove ? 0 : (Self.badgeRowHeight - badgeHeight),
+        y: isAbove ? 0 : max(0, rowHeight - badgeHeight),
         width: badgeWidth,
         height: badgeHeight
       )
@@ -1871,12 +2038,14 @@ private final class _ToastCardView: NSView {
     frame: NSRect,
     payload: OrbToastPayload,
     compact: Bool,
+    fontScale: CGFloat,
     onTap: @escaping () -> Void,
     onDismiss: @escaping (String) -> Void
   ) {
     self.messageId = payload.id
     self.onTap = onTap
     self.onDismiss = onDismiss
+    let scale = fontScale.isFinite ? min(max(fontScale, 0.85), 1.30) : 1.0
     let avatarSize: CGFloat = compact ? 20 : 28
     let avatarX: CGFloat = compact ? 8 : 10
     let avatarY: CGFloat = compact ? ((frame.height - avatarSize) / 2) : 10
@@ -1912,12 +2081,15 @@ private final class _ToastCardView: NSView {
     if compact {
       let rowX: CGFloat = avatarX + avatarSize + 6
       let availableWidth = max(60, frame.width - rowX - 28)
-      let authorFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+      let authorFont = NSFont.systemFont(ofSize: 11.5 * scale, weight: .semibold)
+      let bodyFont = NSFont.systemFont(ofSize: 11.5 * scale, weight: .regular)
       let measuredAuthor = ceil(
         (payload.authorName as NSString).size(withAttributes: [.font: authorFont]).width
       )
-      let authorWidth = min(max(32, measuredAuthor + 2), min(82, availableWidth * 0.42))
-      let labelHeight: CGFloat = 16
+      let maxAuthorWidth = min(82 * scale, availableWidth * 0.42)
+      let authorWidth = min(max(32, measuredAuthor + 2), maxAuthorWidth)
+      let lineHeight = ceil(max(authorFont.ascender - authorFont.descender + authorFont.leading, 14 * scale) + 2)
+      let labelHeight = min(frame.height - 6, lineHeight)
       let labelY = (frame.height - labelHeight) / 2
 
       let authorLabel = NSTextField(labelWithString: payload.authorName)
@@ -1931,7 +2103,7 @@ private final class _ToastCardView: NSView {
       let bodyX = rowX + authorWidth + 6
       let bodyWidth = max(30, frame.width - bodyX - 28)
       let bodyLabel = NSTextField(labelWithString: compactContent)
-      bodyLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+      bodyLabel.font = bodyFont
       bodyLabel.textColor = NSColor.white.withAlphaComponent(0.92)
       bodyLabel.lineBreakMode = .byTruncatingTail
       bodyLabel.maximumNumberOfLines = 1
@@ -1947,21 +2119,28 @@ private final class _ToastCardView: NSView {
       } else {
         headerText = payload.authorName
       }
+      let authorFont = NSFont.systemFont(ofSize: 12 * scale, weight: .semibold)
+      let bodyFont = NSFont.systemFont(ofSize: 11.5 * scale, weight: .regular)
+      let headerHeight = ceil((authorFont.ascender - authorFont.descender + authorFont.leading) + 2)
+      let topPad: CGFloat = max(6, round(8 * scale))
+
       let authorLabel = NSTextField(labelWithString: headerText)
-      authorLabel.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+      authorLabel.font = authorFont
       authorLabel.textColor = NSColor(srgbRed: 0.62, green: 0.67, blue: 1.0, alpha: 1.0)
       authorLabel.lineBreakMode = .byTruncatingTail
       authorLabel.maximumNumberOfLines = 1
-      authorLabel.frame = NSRect(x: textX, y: 8, width: textWidth, height: 16)
+      authorLabel.frame = NSRect(x: textX, y: topPad, width: textWidth, height: headerHeight)
       addSubview(authorLabel)
 
+      let bodyY = topPad + headerHeight + 2
+      let bodyHeight = max(20, frame.height - bodyY - 6)
       let bodyLabel = NSTextField(wrappingLabelWithString: compactContent)
-      bodyLabel.font = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+      bodyLabel.font = bodyFont
       bodyLabel.textColor = NSColor.white.withAlphaComponent(0.92)
       bodyLabel.lineBreakMode = .byTruncatingTail
       bodyLabel.maximumNumberOfLines = 2
       bodyLabel.cell?.truncatesLastVisibleLine = true
-      bodyLabel.frame = NSRect(x: textX, y: 25, width: textWidth, height: 30)
+      bodyLabel.frame = NSRect(x: textX, y: bodyY, width: textWidth, height: bodyHeight)
       addSubview(bodyLabel)
     }
 

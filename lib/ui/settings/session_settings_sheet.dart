@@ -25,6 +25,10 @@ class SessionSettingsSheet extends StatefulWidget {
     this.onMaxVisibleToastCountChanged,
     this.toastLayout = ChatListLayout.standard,
     this.onToastLayoutChanged,
+    this.orbSize = DeviceIdentityStore.defaultOrbSize,
+    this.onOrbSizeChanged,
+    this.toastFontScale = DeviceIdentityStore.defaultToastFontScale,
+    this.onToastFontScaleChanged,
     this.onQuitApp,
   });
 
@@ -40,9 +44,16 @@ class SessionSettingsSheet extends StatefulWidget {
   static const Key toastLayoutStandardKey =
       Key('settings_toast_layout_standard');
   static const Key toastLayoutCompactKey = Key('settings_toast_layout_compact');
+  static const Key orbSizeSelectorKey = Key('settings_orb_size_selector');
+  static const Key toastFontScaleSelectorKey =
+      Key('settings_toast_font_scale_selector');
   static const Key quitAppButtonKey = Key('settings_quit_app_button');
   static Key maxToastCountOptionKey(int count) =>
       Key('settings_max_toast_count_$count');
+  static Key orbSizeOptionKey(OrbSizePreset preset) =>
+      Key('settings_orb_size_${preset.name}');
+  static Key toastFontScaleOptionKey(ToastFontScalePreset preset) =>
+      Key('settings_toast_font_scale_${preset.name}');
 
   final AuthRepository authRepository;
   final EligibleChannel? selectedChannel;
@@ -56,6 +67,10 @@ class SessionSettingsSheet extends StatefulWidget {
   final ValueChanged<int>? onMaxVisibleToastCountChanged;
   final ChatListLayout toastLayout;
   final ValueChanged<ChatListLayout>? onToastLayoutChanged;
+  final double orbSize;
+  final ValueChanged<double>? onOrbSizeChanged;
+  final double toastFontScale;
+  final ValueChanged<double>? onToastFontScaleChanged;
   final VoidCallback onReselectChannel;
   final VoidCallback onSignedOut;
   final VoidCallback onBackendChanged;
@@ -73,6 +88,8 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
   late bool _toastNotificationsEnabled;
   late int _maxVisibleToastCount;
   late ChatListLayout _toastLayout;
+  late double _orbSize;
+  late double _toastFontScale;
 
   @override
   void initState() {
@@ -84,6 +101,9 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
       widget.maxVisibleToastCount,
     );
     _toastLayout = widget.toastLayout;
+    _orbSize = DeviceIdentityStore.clampOrbSize(widget.orbSize);
+    _toastFontScale =
+        DeviceIdentityStore.clampToastFontScale(widget.toastFontScale);
   }
 
   @override
@@ -106,6 +126,13 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
     }
     if (oldWidget.toastLayout != widget.toastLayout) {
       _toastLayout = widget.toastLayout;
+    }
+    if (oldWidget.orbSize != widget.orbSize) {
+      _orbSize = DeviceIdentityStore.clampOrbSize(widget.orbSize);
+    }
+    if (oldWidget.toastFontScale != widget.toastFontScale) {
+      _toastFontScale =
+          DeviceIdentityStore.clampToastFontScale(widget.toastFontScale);
     }
   }
 
@@ -156,6 +183,24 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
       _toastLayout = next;
     });
     widget.onToastLayoutChanged?.call(next);
+  }
+
+  void _handleOrbSizeChanged(double next) {
+    final clamped = DeviceIdentityStore.clampOrbSize(next);
+    if (clamped == _orbSize) return;
+    setState(() {
+      _orbSize = clamped;
+    });
+    widget.onOrbSizeChanged?.call(clamped);
+  }
+
+  void _handleToastFontScaleChanged(double next) {
+    final clamped = DeviceIdentityStore.clampToastFontScale(next);
+    if (clamped == _toastFontScale) return;
+    setState(() {
+      _toastFontScale = clamped;
+    });
+    widget.onToastFontScaleChanged?.call(clamped);
   }
 
   Future<void> _handleSignOut() async {
@@ -230,7 +275,7 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
 
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -255,33 +300,33 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
                 ],
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             _DetailTile(
               icon: Icons.link,
               label: 'Backend URL',
               value: backendUrl,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             _DetailTile(
               icon: Icons.devices,
               label: 'Device & Platform',
               value: deviceText,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             _DetailTile(
               icon: Icons.tag,
               label: 'Selected Channel',
               value: channelText,
             ),
             if (widget.onChatListLayoutChanged != null) ...<Widget>[
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               Text(
                 'Message Layout',
                 style: theme.textTheme.labelMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               SegmentedButton<ChatListLayout>(
                 key: SessionSettingsSheet.layoutSelectorKey,
                 segments: const <ButtonSegment<ChatListLayout>>[
@@ -437,6 +482,82 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
                 ),
               ),
             ],
+            if (widget.onOrbSizeChanged != null) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 2),
+                child: Row(
+                  key: SessionSettingsSheet.orbSizeSelectorKey,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Orb Size',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 4,
+                      children: <Widget>[
+                        for (final preset in OrbSizePreset.values)
+                          _OptionPillButton(
+                            key: SessionSettingsSheet.orbSizeOptionKey(preset),
+                            label: preset.shortLabel,
+                            semanticLabel:
+                                'Orb size ${preset.shortLabel} (${preset.diameter.round()}px)',
+                            width: 34,
+                            selected:
+                                OrbSizePreset.fromDiameter(_orbSize) == preset,
+                            enabled: !_isBusy,
+                            onTap: () => _handleOrbSizeChanged(preset.diameter),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (widget.onToastFontScaleChanged != null) ...<Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 2),
+                child: Row(
+                  key: SessionSettingsSheet.toastFontScaleSelectorKey,
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        'Toast Font Size',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 4,
+                      children: <Widget>[
+                        for (final preset in ToastFontScalePreset.values)
+                          _OptionPillButton(
+                            key: SessionSettingsSheet.toastFontScaleOptionKey(
+                              preset,
+                            ),
+                            label: preset.shortLabel,
+                            semanticLabel:
+                                'Toast font size ${preset.shortLabel} (${(preset.scale * 100).round()}%)',
+                            width: 34,
+                            selected:
+                                ToastFontScalePreset.fromScale(
+                                  _toastFontScale,
+                                ) ==
+                                preset,
+                            enabled: !_isBusy,
+                            onTap: () =>
+                                _handleToastFontScaleChanged(preset.scale),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_errorMessage != null) ...<Widget>[
               const SizedBox(height: 8),
               Container(
@@ -454,34 +575,37 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
                 ),
               ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             FilledButton.tonalIcon(
               key: const Key('settings_reselect_channel_button'),
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, 32),
               ),
               onPressed: _isBusy ? null : widget.onReselectChannel,
               icon: const Icon(Icons.swap_horiz, size: 18),
               label: const Text('Change Channel'),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             OutlinedButton.icon(
               key: const Key('settings_sign_out_button'),
               style: OutlinedButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, 32),
               ),
               onPressed: _isBusy ? null : _handleSignOut,
               icon: const Icon(Icons.logout, size: 18),
               label: const Text('Sign Out'),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             TextButton.icon(
               key: const Key('settings_change_backend_button'),
               style: TextButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                minimumSize: const Size(0, 34),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(0, 30),
               ),
               onPressed: _isBusy ? null : _handleChangeBackend,
               icon: Icon(
@@ -500,7 +624,8 @@ class _SessionSettingsSheetState extends State<SessionSettingsSheet> {
                 key: SessionSettingsSheet.quitAppButtonKey,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  minimumSize: const Size(0, 34),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  minimumSize: const Size(0, 30),
                 ),
                 onPressed: _isBusy ? null : widget.onQuitApp,
                 icon: Icon(
@@ -566,7 +691,7 @@ class _OptionPillButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: Container(
           width: width,
-          height: 26,
+          height: 24,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: bgColor,
@@ -606,15 +731,15 @@ class _DetailTile extends StatelessWidget {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
         color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         children: <Widget>[
-          Icon(icon, size: 20, color: colorScheme.primary),
-          const SizedBox(width: 12),
+          Icon(icon, size: 18, color: colorScheme.primary),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -625,9 +750,10 @@ class _DetailTile extends StatelessWidget {
                     color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 2),
                 Text(
                   value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyMedium,
                 ),
               ],

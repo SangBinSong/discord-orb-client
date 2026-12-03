@@ -42,6 +42,8 @@ class OrbShellController extends ChangeNotifier {
       DeviceIdentityStore.defaultMaxVisibleToastCount;
   ChatListLayout get toastLayout =>
       _state?.toastLayout ?? ChatListLayout.standard;
+  double get toastFontScale =>
+      _state?.toastFontScale ?? DeviceIdentityStore.defaultToastFontScale;
   OrbPanelExpandDirection get toastDirection =>
       _state?.toastDirection ?? OrbPanelExpandDirection.below;
   bool get isOrbHidden => _state?.isOrbHidden ?? false;
@@ -102,6 +104,7 @@ class OrbShell extends StatefulWidget {
     this.onMaxVisibleToastCountChanged,
     this.toastLayout = ChatListLayout.standard,
     this.onToastLayoutChanged,
+    this.toastFontScale = DeviceIdentityStore.defaultToastFontScale,
     this.toastDuration = const Duration(seconds: 5),
     this.onExpandDirectionChanged,
     this.onReauthenticate,
@@ -152,6 +155,7 @@ class OrbShell extends StatefulWidget {
   final ValueChanged<int>? onMaxVisibleToastCountChanged;
   final ChatListLayout toastLayout;
   final ValueChanged<ChatListLayout>? onToastLayoutChanged;
+  final double toastFontScale;
   final Duration toastDuration;
   final ValueChanged<OrbPanelExpandDirection>? onExpandDirectionChanged;
   final VoidCallback? onReauthenticate;
@@ -210,6 +214,8 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
   bool get isPanelPinned => _isPanelPinned;
   bool get toastNotificationsEnabled => _toastNotificationsEnabled;
   ChatListLayout get toastLayout => _toastLayout;
+  double get toastFontScale =>
+      DeviceIdentityStore.clampToastFontScale(widget.toastFontScale);
   bool get isToastVisible => _toastEntries.isNotEmpty;
   int get unreadCount => _unreadMessageIds.length;
 
@@ -304,6 +310,8 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     _syncPanelPinnedToWindow();
     _syncToastNotificationsEnabledToWindow();
     _syncToastLayoutToWindow();
+    _syncOrbSizeToWindow();
+    _syncToastFontScaleToWindow();
     _ensureBackgroundStreamIfEligible();
   }
 
@@ -320,6 +328,8 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       _syncPanelPinnedToWindow();
       _syncToastNotificationsEnabledToWindow();
       _syncToastLayoutToWindow();
+      _syncOrbSizeToWindow();
+      _syncToastFontScaleToWindow();
     }
     if (oldWidget.panelPinned != widget.panelPinned) {
       final nextPinned =
@@ -373,6 +383,18 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     }
     if (oldWidget.toastLayout != widget.toastLayout) {
       _applyToastLayout(widget.toastLayout, notifyCallback: false);
+    }
+    if (oldWidget.orbSize != widget.orbSize) {
+      _syncOrbSizeToWindow();
+      if (!_isPanelOpen && _toastEntries.isNotEmpty) {
+        _syncToastOverlay();
+      }
+    }
+    if (oldWidget.toastFontScale != widget.toastFontScale) {
+      _syncToastFontScaleToWindow();
+      if (!_isPanelOpen && _toastEntries.isNotEmpty) {
+        _syncToastOverlay();
+      }
     }
     if (oldWidget.chatListLayout != widget.chatListLayout) {
       _chatListLayout = widget.chatListLayout;
@@ -465,6 +487,23 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     unawaited(
       widget.windowController
           .setToastLayout(_toastLayout)
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _syncOrbSizeToWindow() {
+    final clamped = DeviceIdentityStore.clampOrbSize(widget.orbSize.shortestSide);
+    unawaited(
+      widget.windowController
+          .setOrbSize(clamped)
+          .catchError((Object _) {}),
+    );
+  }
+
+  void _syncToastFontScaleToWindow() {
+    unawaited(
+      widget.windowController
+          .setToastFontScale(toastFontScale)
           .catchError((Object _) {}),
     );
   }
@@ -660,31 +699,42 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
   }
 
   Size _toastStackTargetSize() {
+    final scale = toastFontScale;
     final visibleCount = math.min(_toastEntries.length, maxVisibleToastCount);
     final overflowCount = math.max(0, _toastEntries.length - visibleCount);
     final isCompact = _toastLayout == ChatListLayout.compact;
-    if (visibleCount <= 1 && overflowCount == 0 && !isCompact) {
+    if (visibleCount <= 1 &&
+        overflowCount == 0 &&
+        !isCompact &&
+        scale <= 1.0) {
       return OrbShell.toastCardSize;
     }
     final estimatedHeight = OrbMessageToastStack.estimateHeight(
       visibleCount: visibleCount,
       overflowCount: overflowCount,
       compact: isCompact,
+      fontScale: scale,
     );
     return Size(OrbShell.toastCardSize.width, estimatedHeight);
   }
 
   Size _toastWindowTargetSize() {
+    final scale = toastFontScale;
     final visibleCount = math.min(_toastEntries.length, maxVisibleToastCount);
     final overflowCount = math.max(0, _toastEntries.length - visibleCount);
     final isCompact = _toastLayout == ChatListLayout.compact;
-    if (visibleCount <= 1 && overflowCount == 0 && !isCompact) {
+    if (visibleCount <= 1 &&
+        overflowCount == 0 &&
+        !isCompact &&
+        widget.orbSize.height <= 56.0 &&
+        scale <= 1.0) {
       return OrbShell.toastWindowSize;
     }
     final stackHeight = OrbMessageToastStack.estimateHeight(
       visibleCount: visibleCount,
       overflowCount: overflowCount,
       compact: isCompact,
+      fontScale: scale,
     );
     final totalHeight = math.max(
       isCompact ? 132.0 : OrbShell.toastWindowSize.height,
@@ -1547,6 +1597,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
               maxVisibleCount: maxVisibleToastCount,
               channelName: widget.channelName,
               compact: _toastLayout == ChatListLayout.compact,
+              fontScale: toastFontScale,
             )
             .catchError((Object _) {}),
       );
@@ -1973,7 +2024,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
             : null;
         final canRenderToast = toastPlacement != null &&
             toastPlacement.rect.width >= 160 &&
-            toastPlacement.rect.height >= 48;
+            toastPlacement.rect.height >= 32;
 
         return Stack(
           children: <Widget>[
@@ -2027,6 +2078,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
                       maxVisibleCount: maxVisibleToastCount,
                       direction: toastPlacement.direction,
                       layout: _toastLayout,
+                      fontScale: toastFontScale,
                       channelName: widget.channelName,
                       onTapStack: () =>
                           _handleToastTap(viewportSize, safePadding),

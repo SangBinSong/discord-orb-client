@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../contracts/orb_window_controller.dart';
+import '../core/device_identity_store.dart';
 import '../models/message_models.dart';
 import '../models/orb_error.dart';
 
@@ -94,7 +95,9 @@ class DesktopOrbWindowController implements OrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
+    double fontScale = DeviceIdentityStore.defaultToastFontScale,
   }) async {
+    final clampedScale = DeviceIdentityStore.clampToastFontScale(fontScale);
     await _channel.invokeMethod<void>(
       'updateToastStack',
       <String, dynamic>{
@@ -112,6 +115,7 @@ class DesktopOrbWindowController implements OrbWindowController {
             .toList(growable: false),
         'maxVisibleCount': maxVisibleCount,
         'compact': compact,
+        'fontScale': clampedScale,
         if (channelName != null && channelName.isNotEmpty)
           'channelName': channelName,
       },
@@ -169,6 +173,24 @@ class DesktopOrbWindowController implements OrbWindowController {
     await _channel.invokeMethod<void>(
       'setToastLayout',
       <String, dynamic>{'compact': layout == ChatListLayout.compact},
+    );
+  }
+
+  @override
+  Future<void> setOrbSize(double size) async {
+    final clamped = DeviceIdentityStore.clampOrbSize(size);
+    await _channel.invokeMethod<void>(
+      'setOrbSize',
+      <String, dynamic>{'size': clamped},
+    );
+  }
+
+  @override
+  Future<void> setToastFontScale(double scale) async {
+    final clamped = DeviceIdentityStore.clampToastFontScale(scale);
+    await _channel.invokeMethod<void>(
+      'setToastFontScale',
+      <String, dynamic>{'scale': clamped},
     );
   }
 

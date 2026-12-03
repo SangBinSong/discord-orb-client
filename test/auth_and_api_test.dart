@@ -423,6 +423,70 @@ void main() {
       await kvStore.write(DeviceIdentityStore.toastLayoutKey, 'invalid');
       expect(await store.readToastLayout(), ChatListLayout.standard);
     });
+
+    test('persists and clamps orbSize within 44..80 defaulting to 56', () async {
+      final kvStore = InMemorySecureKeyValueStore();
+      final store = DeviceIdentityStore(store: kvStore);
+
+      expect(await store.readOrbSize(), 56.0);
+      expect(OrbSizePreset.small.diameter, 44.0);
+      expect(OrbSizePreset.medium.diameter, 56.0);
+      expect(OrbSizePreset.large.diameter, 68.0);
+      expect(OrbSizePreset.extraLarge.diameter, 80.0);
+
+      await store.saveOrbSize(OrbSizePreset.extraLarge.diameter);
+      expect(await store.readOrbSize(), 80.0);
+      expect(await kvStore.read(DeviceIdentityStore.orbSizeKey), '80.0');
+
+      await store.saveOrbSize(12.0);
+      expect(await store.readOrbSize(), 44.0);
+
+      await store.saveOrbSize(200.0);
+      expect(await store.readOrbSize(), 80.0);
+
+      expect(DeviceIdentityStore.clampOrbSize(double.nan), 56.0);
+      expect(DeviceIdentityStore.clampOrbSize(double.infinity), 56.0);
+
+      await kvStore.write(DeviceIdentityStore.orbSizeKey, 'large');
+      expect(await store.readOrbSize(), 68.0);
+
+      await kvStore.write(DeviceIdentityStore.orbSizeKey, 'bad');
+      expect(await store.readOrbSize(), 56.0);
+    });
+
+    test('persists and clamps toastFontScale within 0.85..1.30 defaulting to 1.0',
+        () async {
+      final kvStore = InMemorySecureKeyValueStore();
+      final store = DeviceIdentityStore(store: kvStore);
+
+      expect(await store.readToastFontScale(), 1.0);
+      expect(ToastFontScalePreset.small.scale, 0.85);
+      expect(ToastFontScalePreset.medium.scale, 1.0);
+      expect(ToastFontScalePreset.large.scale, 1.15);
+      expect(ToastFontScalePreset.extraLarge.scale, 1.30);
+
+      await store.saveToastFontScale(ToastFontScalePreset.extraLarge.scale);
+      expect(await store.readToastFontScale(), 1.30);
+      expect(
+        await kvStore.read(DeviceIdentityStore.toastFontScaleKey),
+        '1.3',
+      );
+
+      await store.saveToastFontScale(0.2);
+      expect(await store.readToastFontScale(), 0.85);
+
+      await store.saveToastFontScale(3.5);
+      expect(await store.readToastFontScale(), 1.30);
+
+      expect(DeviceIdentityStore.clampToastFontScale(double.nan), 1.0);
+      expect(DeviceIdentityStore.clampToastFontScale(double.infinity), 1.0);
+
+      await kvStore.write(DeviceIdentityStore.toastFontScaleKey, 'small');
+      expect(await store.readToastFontScale(), 0.85);
+
+      await kvStore.write(DeviceIdentityStore.toastFontScaleKey, 'bad');
+      expect(await store.readToastFontScale(), 1.0);
+    });
   });
 
   group('PkcePair', () {

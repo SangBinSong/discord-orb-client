@@ -28,7 +28,7 @@ import kotlin.math.sin
  */
 internal class AuroraOrbView(
     context: Context,
-    private val sphereDiameterPx: Float,
+    private var sphereDiameterPx: Float,
 ) : View(context) {
     private var phase: Float = 0.15f
     private var hasUnread: Boolean = false
@@ -52,6 +52,13 @@ internal class AuroraOrbView(
         contentDescription = "Discord Orb"
         isClickable = false
         isFocusable = false
+    }
+
+    fun setSphereDiameterPx(diameterPx: Float) {
+        if (!diameterPx.isFinite() || diameterPx <= 0f) return
+        if (sphereDiameterPx == diameterPx) return
+        sphereDiameterPx = diameterPx
+        invalidate()
     }
 
     fun setUnreadState(unread: Boolean) {

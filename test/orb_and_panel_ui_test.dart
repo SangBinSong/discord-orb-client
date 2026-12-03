@@ -53,11 +53,13 @@ class _RecordingWindowController extends NoopOrbWindowController {
         int maxVisibleCount,
         String? channelName,
         bool compact,
+        double fontScale,
       })> toastStackUpdates = <({
     List<ChannelMessagePreview> messages,
     int maxVisibleCount,
     String? channelName,
     bool compact,
+    double fontScale,
   })>[];
   int hideToastStackCount = 0;
   final List<
@@ -88,6 +90,8 @@ class _RecordingWindowController extends NoopOrbWindowController {
   int showCollapsedOrbCount = 0;
   int startOrbDragCount = 0;
   final List<bool> pinnedCalls = <bool>[];
+  final List<double> orbSizeCalls = <double>[];
+  final List<double> toastFontScaleCalls = <double>[];
   final List<PanelResizeEdge> startedResizeEdges = <PanelResizeEdge>[];
   final List<Offset> moveOrbDeltas = <Offset>[];
   int showMainWindowCount = 0;
@@ -112,12 +116,14 @@ class _RecordingWindowController extends NoopOrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
+    double fontScale = 1.0,
   }) async {
     toastStackUpdates.add((
       messages: List<ChannelMessagePreview>.unmodifiable(messages),
       maxVisibleCount: maxVisibleCount,
       channelName: channelName,
       compact: compact,
+      fontScale: fontScale,
     ));
   }
 
@@ -160,6 +166,18 @@ class _RecordingWindowController extends NoopOrbWindowController {
   Future<void> setPanelPinned(bool pinned) async {
     pinnedCalls.add(pinned);
     await super.setPanelPinned(pinned);
+  }
+
+  @override
+  Future<void> setOrbSize(double size) async {
+    orbSizeCalls.add(size);
+    await super.setOrbSize(size);
+  }
+
+  @override
+  Future<void> setToastFontScale(double scale) async {
+    toastFontScaleCalls.add(scale);
+    await super.setToastFontScale(scale);
   }
 
   @override
@@ -3757,6 +3775,258 @@ void main() {
         expect(window.panelStateUpdates.last.messages, isEmpty);
 
         unawaited(streamCtrl.close());
+      },
+    );
+  });
+
+  group('SAN-64: Orb size & toast font scale presets', () {
+    testWidgets(
+      'OrbButton renders S (44) through XL (80) with unclipped unread badge inside orb+24 window',
+      (WidgetTester tester) async {
+        for (final preset in OrbSizePreset.values) {
+          final d = preset.diameter;
+          final win = d + 24.0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: win,
+                    height: win,
+                    child: Center(
+                      child: OrbButton(
+                        isPanelOpen: false,
+                        size: Size.square(d),
+                        unreadCount: 12,
+                        animate: false,
+                        onTap: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          final windowRect = tester.getRect(find.byType(SizedBox).first);
+          final orbRect = tester.getRect(find.byKey(OrbButton.orbButtonKey));
+          final badgeRect =
+              tester.getRect(find.byKey(OrbButton.unreadBadgeKey));
+
+          expect(orbRect.width, d);
+          expect(orbRect.height, d);
+          expect(badgeRect.top, greaterThanOrEqualTo(windowRect.top));
+          expect(badgeRect.right, lessThanOrEqualTo(windowRect.right));
+          expect(badgeRect.left, greaterThanOrEqualTo(windowRect.left));
+          expect(badgeRect.bottom, lessThanOrEqualTo(windowRect.bottom));
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets(
+      'OrbMessageToastStack scales fonts and heights cleanly across 0.85x..1.30x in standard and compact modes with 3 overflow layers',
+      (WidgetTester tester) async {
+        expect(
+          OrbMessageToastStack.estimateHeight(
+            visibleCount: 3,
+            overflowCount: 4,
+            compact: false,
+            fontScale: 0.85,
+          ),
+          lessThan(
+            OrbMessageToastStack.estimateHeight(
+              visibleCount: 3,
+              overflowCount: 4,
+              compact: false,
+              fontScale: 1.30,
+            ),
+          ),
+        );
+        expect(
+          OrbMessageToastStack.estimateHeight(
+            visibleCount: 3,
+            overflowCount: 4,
+            compact: true,
+            fontScale: 0.85,
+          ),
+          lessThan(
+            OrbMessageToastStack.estimateHeight(
+              visibleCount: 3,
+              overflowCount: 4,
+              compact: true,
+              fontScale: 1.30,
+            ),
+          ),
+        );
+
+        final msgs = List<ChannelMessagePreview>.generate(
+          6,
+          (int i) => ChannelMessagePreview(
+            id: 'scale-msg-$i',
+            authorName: 'Author$i',
+            timestamp: DateTime.utc(2026, 12, 3, 12, i),
+            content: 'Scaled toast preview content line number $i for layout check',
+          ),
+        );
+
+        double? smallBodySize;
+        double? xlBodySize;
+
+        for (final compact in <bool>[false, true]) {
+          for (final preset in ToastFontScalePreset.values) {
+            final estHeight = OrbMessageToastStack.estimateHeight(
+              visibleCount: 3,
+              overflowCount: 3,
+              compact: compact,
+              fontScale: preset.scale,
+            );
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: ThemeData.dark(useMaterial3: true),
+                home: Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: 276,
+                      height: estHeight,
+                      child: OrbMessageToastStack(
+                        messages: msgs,
+                        maxVisibleCount: 3,
+                        layout: compact
+                            ? ChatListLayout.compact
+                            : ChatListLayout.standard,
+                        channelName: 'general',
+                        fontScale: preset.scale,
+                        onTapStack: () {},
+                        onDismissMessage: (_) {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pump();
+            expect(tester.takeException(), isNull);
+            expect(
+              find.byKey(OrbMessageToastStack.overflowBadgeKey),
+              findsOneWidget,
+            );
+            expect(find.text('+3 more'), findsOneWidget);
+            expect(
+              find.byKey(OrbMessageToastStack.overflowLayerKey(2)),
+              findsOneWidget,
+            );
+
+            if (!compact) {
+              final bodyText = tester.widget<Text>(
+                find.text(msgs.first.content),
+              );
+              if (preset == ToastFontScalePreset.small) {
+                smallBodySize = bodyText.style?.fontSize;
+              } else if (preset == ToastFontScalePreset.extraLarge) {
+                xlBodySize = bodyText.style?.fontSize;
+              }
+            }
+          }
+        }
+
+        expect(smallBodySize, isNotNull);
+        expect(xlBodySize, isNotNull);
+        expect(xlBodySize!, greaterThan(smallBodySize!));
+      },
+    );
+
+    testWidgets(
+      'OrbShell syncs setOrbSize, setToastFontScale, and updateToastStack(fontScale:) without drag-resizing collapsed orb',
+      (WidgetTester tester) async {
+        final repo = _FakePreviewRepository();
+        final window = _RecordingWindowController(
+          usesNativeWindowDrag: true,
+          usesNativeToastOverlay: true,
+        );
+        addTearDown(window.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: Scaffold(
+              body: SizedBox(
+                width: 80,
+                height: 80,
+                child: OrbShell(
+                  previewRepository: repo,
+                  windowController: window,
+                  guildId: 'g1',
+                  channelId: 'c1',
+                  channelName: 'general',
+                  orbSize: const Size(56, 56),
+                  toastNotificationsEnabled: true,
+                  toastFontScale: 1.0,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(window.orbSizeCalls, contains(56.0));
+        expect(window.toastFontScaleCalls, contains(1.0));
+
+        // Emit a real-time toast while collapsed.
+        repo.emitEvent(
+          ChannelMessageEvent.create(
+            guildId: 'g1',
+            channelId: 'c1',
+            message: ChannelMessagePreview(
+              id: 'm1',
+              authorName: 'Alice',
+              timestamp: DateTime.utc(2026, 12, 3, 12, 0),
+              content: 'Live scaled toast',
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(window.toastStackUpdates.last.fontScale, 1.0);
+
+        // Update orbSize to XL (80) and toastFontScale to XL (1.30).
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData.dark(useMaterial3: true),
+            home: Scaffold(
+              body: SizedBox(
+                width: 104,
+                height: 104,
+                child: OrbShell(
+                  previewRepository: repo,
+                  windowController: window,
+                  guildId: 'g1',
+                  channelId: 'c1',
+                  channelName: 'general',
+                  orbSize: const Size(80, 80),
+                  toastNotificationsEnabled: true,
+                  toastFontScale: 1.30,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(window.orbSizeCalls.last, 80.0);
+        expect(window.toastFontScaleCalls.last, 1.30);
+        expect(window.toastStackUpdates.last.fontScale, 1.30);
+        expect(
+          tester.getSize(find.byKey(OrbButton.orbButtonKey)),
+          const Size(80, 80),
+        );
+        // Collapsed orb has zero panel resize handles.
+        expect(find.byKey(OrbShell.panelResizeHandleKey), findsNothing);
+        expect(
+          find.byKey(OrbShell.panelResizeEdgeKey(PanelResizeEdge.bottomRight)),
+          findsNothing,
+        );
       },
     );
   });

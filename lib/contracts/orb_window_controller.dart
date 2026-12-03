@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import '../core/device_identity_store.dart';
 import '../models/message_models.dart';
 import '../models/orb_error.dart';
 
@@ -54,6 +55,7 @@ abstract interface class OrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
+    double fontScale = DeviceIdentityStore.defaultToastFontScale,
   });
   Future<void> hideToastStack();
   Future<void> updatePanelState({
@@ -73,6 +75,8 @@ abstract interface class OrbWindowController {
   Future<void> setPanelPinned(bool pinned);
   Future<void> setToastNotificationsEnabled(bool enabled);
   Future<void> setToastLayout(ChatListLayout layout);
+  Future<void> setOrbSize(double size);
+  Future<void> setToastFontScale(double scale);
   Future<void> quitApp();
   Future<void> startOrbDrag();
   Future<void> startPanelResize(PanelResizeEdge edge);
@@ -112,11 +116,15 @@ class NoopOrbWindowController implements OrbWindowController {
   bool _isPanelPinned = true;
   bool _isToastNotificationsEnabled = true;
   ChatListLayout _toastLayout = ChatListLayout.standard;
+  double _orbSize = DeviceIdentityStore.defaultOrbSize;
+  double _toastFontScale = DeviceIdentityStore.defaultToastFontScale;
   int quitCallCount = 0;
 
   bool get isPanelPinned => _isPanelPinned;
   bool get isToastNotificationsEnabled => _isToastNotificationsEnabled;
   ChatListLayout get toastLayout => _toastLayout;
+  double get orbSize => _orbSize;
+  double get toastFontScale => _toastFontScale;
   bool get quitRequested => quitCallCount > 0;
 
   @override
@@ -154,6 +162,7 @@ class NoopOrbWindowController implements OrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
+    double fontScale = DeviceIdentityStore.defaultToastFontScale,
   }) async {}
 
   @override
@@ -194,6 +203,16 @@ class NoopOrbWindowController implements OrbWindowController {
   @override
   Future<void> setToastLayout(ChatListLayout layout) async {
     _toastLayout = layout;
+  }
+
+  @override
+  Future<void> setOrbSize(double size) async {
+    _orbSize = DeviceIdentityStore.clampOrbSize(size);
+  }
+
+  @override
+  Future<void> setToastFontScale(double scale) async {
+    _toastFontScale = DeviceIdentityStore.clampToastFontScale(scale);
   }
 
   @override

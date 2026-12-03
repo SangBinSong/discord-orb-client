@@ -723,6 +723,8 @@ void main() {
       bool? changedToast;
       int? changedMaxToasts;
       ChatListLayout? changedToastLayout;
+      double? changedOrbSize;
+      double? changedToastFontScale;
 
       await tester.pumpWidget(
         _wrapWithApp(
@@ -741,6 +743,10 @@ void main() {
                   changedMaxToasts = count,
               toastLayout: ChatListLayout.standard,
               onToastLayoutChanged: (layout) => changedToastLayout = layout,
+              orbSize: 56.0,
+              onOrbSizeChanged: (size) => changedOrbSize = size,
+              toastFontScale: 1.0,
+              onToastFontScaleChanged: (scale) => changedToastFontScale = scale,
               onReselectChannel: () => reselectCalls++,
               onSignedOut: () => signedOutCalls++,
               onBackendChanged: () => backendChangedCalls++,
@@ -782,6 +788,26 @@ void main() {
         find.byKey(SessionSettingsSheet.toastLayoutCompactKey),
         findsOneWidget,
       );
+      expect(
+        find.byKey(SessionSettingsSheet.orbSizeSelectorKey),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(SessionSettingsSheet.toastFontScaleSelectorKey),
+        findsOneWidget,
+      );
+      for (final preset in OrbSizePreset.values) {
+        expect(
+          find.byKey(SessionSettingsSheet.orbSizeOptionKey(preset)),
+          findsOneWidget,
+        );
+      }
+      for (final preset in ToastFontScalePreset.values) {
+        expect(
+          find.byKey(SessionSettingsSheet.toastFontScaleOptionKey(preset)),
+          findsOneWidget,
+        );
+      }
       expect(
         find.byKey(SessionSettingsSheet.quitAppButtonKey),
         findsOneWidget,
@@ -827,6 +853,42 @@ void main() {
       await tester.tap(find.byKey(SessionSettingsSheet.toastLayoutStandardKey));
       await tester.pump();
       expect(changedToastLayout, ChatListLayout.standard);
+
+      // Tapping Orb Size presets switches between 44/56/68/80.
+      await tester.tap(
+        find.byKey(SessionSettingsSheet.orbSizeOptionKey(OrbSizePreset.small)),
+      );
+      await tester.pump();
+      expect(changedOrbSize, 44.0);
+
+      await tester.tap(
+        find.byKey(
+          SessionSettingsSheet.orbSizeOptionKey(OrbSizePreset.extraLarge),
+        ),
+      );
+      await tester.pump();
+      expect(changedOrbSize, 80.0);
+
+      // Tapping Toast Font Size presets switches between 0.85/1.0/1.15/1.30.
+      await tester.tap(
+        find.byKey(
+          SessionSettingsSheet.toastFontScaleOptionKey(
+            ToastFontScalePreset.small,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(changedToastFontScale, 0.85);
+
+      await tester.tap(
+        find.byKey(
+          SessionSettingsSheet.toastFontScaleOptionKey(
+            ToastFontScalePreset.extraLarge,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(changedToastFontScale, 1.30);
 
       // Tapping switch turns toast popups off again.
       await tester.tap(

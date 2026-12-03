@@ -146,6 +146,8 @@ class _OrbButtonState extends State<OrbButton> with TickerProviderStateMixin {
     final colorScheme = Theme.of(context).colorScheme;
     final showUnreadBadge = _hasUnread;
     final badgeText = widget.unreadCount > 99 ? '99+' : '${widget.unreadCount}';
+    final diameter = widget.size.shortestSide;
+    final closeIconSize = (diameter * 0.39).clamp(18.0, 28.0).toDouble();
 
     final Widget orbSphere = RepaintBoundary(
       child: SizedBox(
@@ -170,12 +172,12 @@ class _OrbButtonState extends State<OrbButton> with TickerProviderStateMixin {
           },
           // Pure Sphere when collapsed (no center icon); crisp white X when open.
           child: widget.isPanelOpen
-              ? const Center(
+              ? Center(
                   child: Icon(
                     Icons.close,
                     color: Colors.white,
-                    size: 22,
-                    shadows: <Shadow>[
+                    size: closeIconSize,
+                    shadows: const <Shadow>[
                       Shadow(
                         color: Color(0x88070818),
                         blurRadius: 6,

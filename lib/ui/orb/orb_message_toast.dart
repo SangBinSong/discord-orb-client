@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../core/device_identity_store.dart';
 import '../../models/message_models.dart';
 import '../common/orb_avatar.dart';
 import '../panel/message_tile.dart';
@@ -17,6 +18,7 @@ class OrbMessageToast extends StatelessWidget {
     required this.onDismiss,
     this.channelName,
     this.layout = ChatListLayout.standard,
+    this.fontScale = DeviceIdentityStore.defaultToastFontScale,
     this.cardKey,
     this.dismissKey,
   });
@@ -34,6 +36,7 @@ class OrbMessageToast extends StatelessWidget {
   final VoidCallback onDismiss;
   final String? channelName;
   final ChatListLayout layout;
+  final double fontScale;
   final Key? cardKey;
   final Key? dismissKey;
 
@@ -83,8 +86,15 @@ class OrbMessageToast extends StatelessWidget {
     ColorScheme colorScheme,
     String compactBody,
   ) {
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    final verticalPad = (5.0 * scale).clamp(4.0, 7.0);
+    final authorMaxWidth = (82.0 * scale).clamp(72.0, 108.0);
+    final authorFontSize =
+        (theme.textTheme.labelMedium?.fontSize ?? 12.0) * scale;
+    final bodyFontSize = (theme.textTheme.bodySmall?.fontSize ?? 12.0) * scale;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+      padding: EdgeInsets.fromLTRB(8, verticalPad, 4, verticalPad),
       child: Row(
         children: <Widget>[
           OrbAvatar(
@@ -94,12 +104,13 @@ class OrbMessageToast extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 82),
+            constraints: BoxConstraints(maxWidth: authorMaxWidth),
             child: Text(
               message.authorName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelMedium?.copyWith(
+                fontSize: authorFontSize,
                 fontWeight: FontWeight.w600,
                 color: colorScheme.primary,
               ),
@@ -112,6 +123,7 @@ class OrbMessageToast extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: bodyFontSize,
                 color: colorScheme.onSurface,
               ),
             ),
@@ -147,13 +159,22 @@ class OrbMessageToast extends StatelessWidget {
     String compactBody,
     bool hasChannelName,
   ) {
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    final verticalPad = (7.0 * scale).clamp(5.0, 9.0);
+    final avatarTopPad = (2.0 * scale).clamp(1.0, 4.0);
+    final authorFontSize =
+        (theme.textTheme.labelMedium?.fontSize ?? 12.0) * scale;
+    final channelFontSize =
+        (theme.textTheme.labelSmall?.fontSize ?? 11.0) * scale;
+    final bodyFontSize = (theme.textTheme.bodySmall?.fontSize ?? 12.0) * scale;
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 7, 4, 7),
+      padding: EdgeInsets.fromLTRB(10, verticalPad, 4, verticalPad),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.only(top: 2),
+            padding: EdgeInsets.only(top: avatarTopPad),
             child: OrbAvatar(
               name: message.authorName,
               imageUrl: message.authorAvatarUrl,
@@ -174,6 +195,7 @@ class OrbMessageToast extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelMedium?.copyWith(
+                          fontSize: authorFontSize,
                           fontWeight: FontWeight.w600,
                           color: colorScheme.primary,
                         ),
@@ -187,6 +209,7 @@ class OrbMessageToast extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall?.copyWith(
+                            fontSize: channelFontSize,
                             color: colorScheme.onSurfaceVariant,
                           ),
                         ),
@@ -200,6 +223,7 @@ class OrbMessageToast extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: bodyFontSize,
                     color: colorScheme.onSurface,
                   ),
                 ),
@@ -243,6 +267,7 @@ class OrbMessageToastStack extends StatelessWidget {
     required this.onDismissMessage,
     this.direction = PanelPlacementDirection.below,
     this.layout = ChatListLayout.standard,
+    this.fontScale = DeviceIdentityStore.defaultToastFontScale,
     this.channelName,
   });
 
@@ -259,6 +284,24 @@ class OrbMessageToastStack extends StatelessWidget {
   static const double overflowInsetPerDepth = 6.0;
   static const double overflowBadgeRowHeight = 24.0;
 
+  /// Scaled standard card height for [fontScale] (`68.0` at `1.0x`).
+  static double scaledStandardCardHeight(double fontScale) {
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    return (estimatedCardHeight + ((scale - 1.0) * 64.0)).ceilToDouble();
+  }
+
+  /// Scaled compact 1-line card height for [fontScale] (`40.0` at `1.0x`).
+  static double scaledCompactCardHeight(double fontScale) {
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    return (estimatedCompactCardHeight + ((scale - 1.0) * 32.0)).ceilToDouble();
+  }
+
+  /// Scaled overflow badge row height for [fontScale] (`24.0` at `1.0x`).
+  static double scaledOverflowBadgeRowHeight(double fontScale) {
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    return (overflowBadgeRowHeight + ((scale - 1.0) * 34.0)).ceilToDouble();
+  }
+
   /// Estimates the vertical height needed to display [visibleCount] cards and
   /// up to [maxOverflowLayers] tucked overflow layers without clipping.
   static double estimateHeight({
@@ -266,18 +309,22 @@ class OrbMessageToastStack extends StatelessWidget {
     bool hasOverflow = false,
     int overflowCount = 0,
     bool compact = false,
+    double fontScale = DeviceIdentityStore.defaultToastFontScale,
   }) {
     if (visibleCount <= 0) {
       return 0.0;
     }
     final effectiveOverflow =
         overflowCount > 0 ? overflowCount : (hasOverflow ? 1 : 0);
-    final cardH = compact ? estimatedCompactCardHeight : estimatedCardHeight;
+    final cardH = compact
+        ? scaledCompactCardHeight(fontScale)
+        : scaledStandardCardHeight(fontScale);
     final cardsHeight =
         (visibleCount * cardH) + (math.max(0, visibleCount - 1) * cardSpacing);
     final layerCount = math.min(maxOverflowLayers, effectiveOverflow);
     final overflowHeight = layerCount > 0
-        ? (layerCount * overflowStepHeight) + overflowBadgeRowHeight
+        ? (layerCount * overflowStepHeight) +
+            scaledOverflowBadgeRowHeight(fontScale)
         : 0.0;
     return cardsHeight + overflowHeight;
   }
@@ -288,6 +335,7 @@ class OrbMessageToastStack extends StatelessWidget {
   final ValueChanged<String> onDismissMessage;
   final PanelPlacementDirection direction;
   final ChatListLayout layout;
+  final double fontScale;
   final String? channelName;
 
   @override
@@ -306,11 +354,13 @@ class OrbMessageToastStack extends StatelessWidget {
     final deckTargetIndex = isAbove ? 0 : (orderedVisible.length - 1);
 
     final children = <Widget>[];
+    final clampedScale = DeviceIdentityStore.clampToastFontScale(fontScale);
     if (isAbove && overflowCount > 0) {
       children.add(
         _OverflowBadgeRow(
           overflowCount: overflowCount,
           isAbove: true,
+          fontScale: clampedScale,
           onTap: onTapStack,
         ),
       );
@@ -328,6 +378,7 @@ class OrbMessageToastStack extends StatelessWidget {
         message: msg,
         channelName: channelName,
         layout: layout,
+        fontScale: clampedScale,
         cardKey: isNewestCard && visible.length == 1
             ? OrbMessageToast.toastCardKey
             : OrbMessageToast.cardKeyFor(msg.id),
@@ -355,6 +406,7 @@ class OrbMessageToastStack extends StatelessWidget {
         _OverflowBadgeRow(
           overflowCount: overflowCount,
           isAbove: false,
+          fontScale: clampedScale,
           onTap: onTapStack,
         ),
       );
@@ -451,17 +503,23 @@ class _OverflowBadgeRow extends StatelessWidget {
   const _OverflowBadgeRow({
     required this.overflowCount,
     required this.isAbove,
+    required this.fontScale,
     required this.onTap,
   });
 
   final int overflowCount;
   final bool isAbove;
+  final double fontScale;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final scale = DeviceIdentityStore.clampToastFontScale(fontScale);
+    final badgeFontSize =
+        (theme.textTheme.labelSmall?.fontSize ?? 11.0) * scale;
+    final verticalPad = (2.0 * scale).clamp(2.0, 4.0);
 
     return Align(
       alignment: Alignment.centerRight,
@@ -475,7 +533,10 @@ class _OverflowBadgeRow extends StatelessWidget {
           onTap: onTap,
           child: Container(
             key: OrbMessageToastStack.overflowBadgeKey,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: EdgeInsets.symmetric(
+              horizontal: 8,
+              vertical: verticalPad,
+            ),
             decoration: BoxDecoration(
               color: colorScheme.primaryContainer,
               borderRadius: BorderRadius.circular(999),
@@ -487,6 +548,7 @@ class _OverflowBadgeRow extends StatelessWidget {
             child: Text(
               '+$overflowCount more',
               style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: badgeFontSize,
                 color: colorScheme.onPrimaryContainer,
                 fontWeight: FontWeight.w600,
               ),

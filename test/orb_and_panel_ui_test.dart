@@ -22,6 +22,7 @@ class _RecordingWindowController extends NoopOrbWindowController {
   _RecordingWindowController({
     this.usesNativeWindowDrag = false,
     this.usesNativeToastOverlay = false,
+    this.keepsBackgroundStreamWhenPaused = false,
     this.expandDirection = OrbPanelExpandDirection.below,
     this.toastDirection = OrbPanelExpandDirection.below,
   });
@@ -31,6 +32,9 @@ class _RecordingWindowController extends NoopOrbWindowController {
 
   @override
   final bool usesNativeToastOverlay;
+
+  @override
+  final bool keepsBackgroundStreamWhenPaused;
 
   OrbPanelExpandDirection expandDirection;
   OrbPanelExpandDirection toastDirection;
@@ -52,6 +56,7 @@ class _RecordingWindowController extends NoopOrbWindowController {
     bool compact,
   })>[];
   int hideToastStackCount = 0;
+  final List<int> unreadCountCalls = <int>[];
   int collapseCount = 0;
   int hideOrbCount = 0;
   int showCollapsedOrbCount = 0;
@@ -93,6 +98,11 @@ class _RecordingWindowController extends NoopOrbWindowController {
   @override
   Future<void> hideToastStack() async {
     hideToastStackCount += 1;
+  }
+
+  @override
+  Future<void> setUnreadCount(int count) async {
+    unreadCountCalls.add(count);
   }
 
   @override
@@ -1622,6 +1632,127 @@ void main() {
   });
 
   group('SAN-61: Collapsed orb real-time toast popup', () {
+    testWidgets('Android keeps SSE while the active overlay is over another app, then clears on detach', (WidgetTester tester) async {
+      final repo = _FakePreviewRepository();
+      final window = _RecordingWindowController(
+        usesNativeToastOverlay: true,
+        keepsBackgroundStreamWhenPaused: true,
+      );
+      final controller = OrbShellController();
+      await tester.pumpWidget(_wrapShell(
+        previewRepository: repo,
+        windowController: window,
+        controller: controller,
+        toastNotificationsEnabled: true,
+      ));
+      expect(repo.activeStreamCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      repo.emitEvent(ChannelMessageEvent.create(
+        guildId: 'guild-1', channelId: 'channel-1', message: _msg(7),
+      ));
+      await tester.pump();
+      expect(repo.activeStreamCount, 1);
+      expect(controller.unreadCount, 1);
+      expect(controller.toastMessages.single.id, 'msg_7');
+      expect(window.unreadCountCalls.last, 1);
+      expect(window.toastStackUpdates.single.messages.single.id, 'msg_7');
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      await tester.pump();
+      expect(repo.activeStreamCount, 0);
+      expect(controller.unreadCount, 0);
+      expect(controller.toastMessages, isEmpty);
+      expect(window.unreadCountCalls.last, 0);
+      expect(window.hideToastStackCount, 1);
+    });
+
+    testWidgets(
+      'Android native overlay syncs unread badge when toast Off, resets on toast tap and channel switch',
+      (WidgetTester tester) async {
+        final repo = _FakePreviewRepository();
+        final window = _RecordingWindowController(
+          usesNativeToastOverlay: true,
+          keepsBackgroundStreamWhenPaused: true,
+        );
+        final controller = OrbShellController();
+
+        await tester.pumpWidget(_wrapShell(
+          previewRepository: repo,
+          windowController: window,
+          controller: controller,
+          toastNotificationsEnabled: false,
+          maxVisibleToastCount: 2,
+          toastLayout: ChatListLayout.compact,
+        ));
+
+        // Toast Off: unread badge still increments on native, no toast stack shown.
+        repo.emitEvent(ChannelMessageEvent.create(
+          guildId: 'guild-1',
+          channelId: 'channel-1',
+          message: _msg(1),
+        ));
+        await tester.pump();
+        expect(controller.unreadCount, 1);
+        expect(window.unreadCountCalls.last, 1);
+        expect(window.toastStackUpdates, isEmpty);
+
+        // Turn toast On: new message updates native stack in compact mode + increments badge.
+        await tester.pumpWidget(_wrapShell(
+          previewRepository: repo,
+          windowController: window,
+          controller: controller,
+          toastNotificationsEnabled: true,
+          maxVisibleToastCount: 2,
+          toastLayout: ChatListLayout.compact,
+        ));
+        repo.emitEvent(ChannelMessageEvent.create(
+          guildId: 'guild-1',
+          channelId: 'channel-1',
+          message: _msg(2),
+        ));
+        await tester.pump();
+        expect(controller.unreadCount, 2);
+        expect(window.unreadCountCalls.last, 2);
+        expect(window.toastStackUpdates.last.compact, isTrue);
+        expect(window.toastStackUpdates.last.maxVisibleCount, 2);
+
+        // Tapping native toast opens panel, hides toast stack, and resets unread badge to 0.
+        window.emitToastTapped();
+        await tester.pump();
+        expect(controller.isPanelOpen, isTrue);
+        expect(controller.unreadCount, 0);
+        expect(window.unreadCountCalls.last, 0);
+        expect(window.hideToastStackCount, 1);
+
+        // Close panel, receive message, then switch channel -> clears toast & resets unread badge.
+        window.emitPanelDismissRequested();
+        await tester.pump();
+        expect(controller.isPanelOpen, isFalse);
+        repo.emitEvent(ChannelMessageEvent.create(
+          guildId: 'guild-1',
+          channelId: 'channel-1',
+          message: _msg(3),
+        ));
+        await tester.pump();
+        expect(window.unreadCountCalls.last, 1);
+
+        await tester.pumpWidget(_wrapShell(
+          previewRepository: repo,
+          windowController: window,
+          controller: controller,
+          channelId: 'channel-2',
+          toastNotificationsEnabled: true,
+        ));
+        await tester.pump();
+        expect(controller.unreadCount, 0);
+        expect(controller.toastMessages, isEmpty);
+        expect(window.unreadCountCalls.last, 0);
+        expect(window.hideToastStackCount, 2);
+      },
+    );
+
     testWidgets(
       'subscribes in background when collapsed, ignores ready frame, shows toast below/above, updates on consecutive messages, and auto-dismisses after 5s',
       (WidgetTester tester) async {

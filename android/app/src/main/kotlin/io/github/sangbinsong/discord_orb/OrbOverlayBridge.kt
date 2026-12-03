@@ -35,12 +35,21 @@ internal object OrbOverlayBridge {
         invokeOnMain("onPanelDismissRequested")
     }
 
-    private fun invokeOnMain(method: String) {
+    fun notifyToastTapped() {
+        invokeOnMain("onToastTapped")
+    }
+
+    fun notifyToastDismissed(messageId: String) {
+        if (messageId.isEmpty()) return
+        invokeOnMain("onToastDismissed", messageId)
+    }
+
+    private fun invokeOnMain(method: String, arguments: Any? = null) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            windowChannel?.invokeMethod(method, null)
+            windowChannel?.invokeMethod(method, arguments)
         } else {
             mainHandler.post {
-                windowChannel?.invokeMethod(method, null)
+                windowChannel?.invokeMethod(method, arguments)
             }
         }
     }

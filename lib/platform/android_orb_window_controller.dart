@@ -29,6 +29,7 @@ class AndroidOrbWindowController implements OrbWindowController {
       StreamController<ChatListLayout>.broadcast();
 
   bool _disposed = false;
+  bool _overlayActive = false;
   bool _isPanelPinned = true;
   bool _isToastNotificationsEnabled = true;
   ChatListLayout _toastLayout = ChatListLayout.standard;
@@ -41,7 +42,10 @@ class AndroidOrbWindowController implements OrbWindowController {
   bool get usesNativeWindowDrag => false;
 
   @override
-  bool get usesNativeToastOverlay => false;
+  bool get usesNativeToastOverlay => true;
+
+  @override
+  bool get keepsBackgroundStreamWhenPaused => _overlayActive;
 
   @override
   Future<bool> hasOverlayPermission() async {
@@ -55,8 +59,9 @@ class AndroidOrbWindowController implements OrbWindowController {
   }
 
   @override
-  Future<void> showCollapsedOrb() {
-    return _channel.invokeMethod<void>('showCollapsedOrb');
+  Future<void> showCollapsedOrb() async {
+    await _channel.invokeMethod<void>('showCollapsedOrb');
+    _overlayActive = true;
   }
 
   @override
@@ -82,8 +87,13 @@ class AndroidOrbWindowController implements OrbWindowController {
   }
 
   @override
-  Future<OrbPanelExpandDirection> showToastOverlay(Size size) async =>
-      OrbPanelExpandDirection.below;
+  Future<OrbPanelExpandDirection> showToastOverlay(Size size) async {
+    final result = await _channel.invokeMethod<Object?>(
+      'showToastOverlay',
+      <String, double>{'width': size.width, 'height': size.height},
+    );
+    return OrbPanelExpandDirection.fromWireValue(result);
+  }
 
   @override
   Future<void> updateToastStack({
@@ -91,10 +101,22 @@ class AndroidOrbWindowController implements OrbWindowController {
     required int maxVisibleCount,
     String? channelName,
     bool compact = false,
-  }) async {}
+  }) async {
+    await _channel.invokeMethod<void>('updateToastStack', <String, Object?>{
+      'messages': messages.map((message) => message.toJson()).toList(),
+      'maxVisibleCount': maxVisibleCount,
+      'channelName': channelName,
+      'compact': compact,
+    });
+  }
 
   @override
-  Future<void> hideToastStack() async {}
+  Future<void> hideToastStack() =>
+      _channel.invokeMethod<void>('hideToastStack');
+
+  @override
+  Future<void> setUnreadCount(int count) =>
+      _channel.invokeMethod<void>('setUnreadCount', count < 0 ? 0 : count);
 
   @override
   Future<void> collapsePanel() {
@@ -102,8 +124,9 @@ class AndroidOrbWindowController implements OrbWindowController {
   }
 
   @override
-  Future<void> hideOrb() {
-    return _channel.invokeMethod<void>('hideOrb');
+  Future<void> hideOrb() async {
+    await _channel.invokeMethod<void>('hideOrb');
+    _overlayActive = false;
   }
 
   @override
@@ -169,10 +192,19 @@ class AndroidOrbWindowController implements OrbWindowController {
 
     switch (call.method) {
       case 'onLockOrSleep':
+        _overlayActive = false;
         _lockOrSleepController.add(null);
         return null;
       case 'onPanelDismissRequested':
         _panelDismissController.add(null);
+        return null;
+      case 'onToastTapped':
+        _toastTappedController.add(null);
+        return null;
+      case 'onToastDismissed':
+        final args = call.arguments;
+        final id = args is Map<Object?, Object?> ? args['messageId'] : args;
+        if (id is String && id.isNotEmpty) _toastDismissedController.add(id);
         return null;
       default:
         throw MissingPluginException(

@@ -210,6 +210,12 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
   ChatListLayout get toastLayout => _toastLayout;
   bool get isToastVisible => _toastEntries.isNotEmpty;
   int get unreadCount => _unreadMessageIds.length;
+
+  void _syncNativeUnreadCount() {
+    unawaited(widget.windowController
+        .setUnreadCount(_unreadMessageIds.length)
+        .catchError((Object _) {}));
+  }
   ChannelMessagePreview? get toastMessage =>
       _toastEntries.isEmpty ? null : _toastEntries.first.message;
   List<ChannelMessagePreview> get toastMessages => List<ChannelMessagePreview>.unmodifiable(
@@ -302,6 +308,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       _purgeMessageCache();
       _backgroundStreamHaltedByTerminalError = false;
       _unreadMessageIds.clear();
+      _syncNativeUnreadCount();
       _clearToastState(collapseIfShowing: !_isPanelOpen);
       widget.previewRepository.clearMemory();
       widget.previewRepository.cancelActivePreview();
@@ -350,6 +357,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     }
     _toastEntries.clear();
     _unreadMessageIds.clear();
+    _syncNativeUnreadCount();
     _toastOverlayToken = null;
     if (_isToastOverlayActive &&
         widget.windowController.usesNativeToastOverlay) {
@@ -380,12 +388,22 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
       if (_isPanelPinned || widget.windowController.usesNativeWindowDrag) {
         return;
       }
+      if (widget.windowController.keepsBackgroundStreamWhenPaused) {
+        if (_isPanelOpen) {
+          _closePanelAndKeepSession();
+        }
+        return;
+      }
       closeAndClear();
       return;
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
+      if (state != AppLifecycleState.detached &&
+          widget.windowController.keepsBackgroundStreamWhenPaused) {
+        return;
+      }
       closeAndClear(suspendBackgroundStream: true);
     }
   }
@@ -749,6 +767,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     _isHardSuspended = false;
     _backgroundStreamHaltedByTerminalError = false;
     _unreadMessageIds.clear();
+    _syncNativeUnreadCount();
     _clearToastState(collapseIfShowing: false, notify: false);
 
     final keepActiveStream = _hasActiveStreamForCurrentChannel;
@@ -1323,6 +1342,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         final incoming = event.message;
         if (incoming != null) {
           final addedUnread = _unreadMessageIds.add(incoming.id);
+          if (addedUnread) _syncNativeUnreadCount();
           if (_toastNotificationsEnabled) {
             _enqueueIncomingToast(incoming);
           } else if (addedUnread && mounted) {
@@ -1337,6 +1357,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         final deletedId = event.messageId;
         if (deletedId != null && deletedId.isNotEmpty) {
           final removedUnread = _unreadMessageIds.remove(deletedId);
+          if (removedUnread) _syncNativeUnreadCount();
           if (_toastNotificationsEnabled) {
             _dismissToastById(deletedId);
           }
@@ -1581,6 +1602,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
         _backgroundStreamHaltedByTerminalError = true;
         final hadUnread = _unreadMessageIds.isNotEmpty;
         _unreadMessageIds.clear();
+        _syncNativeUnreadCount();
         widget.previewRepository.clearMemory();
         if (_isPanelOpen) {
           setState(() {
@@ -1728,6 +1750,7 @@ class OrbShellState extends State<OrbShell> with WidgetsBindingObserver {
     final hadToast = _toastEntries.isNotEmpty || _isToastOverlayActive;
     final hadUnread = _unreadMessageIds.isNotEmpty;
     _unreadMessageIds.clear();
+    _syncNativeUnreadCount();
     _activeRequestToken = null;
     _cancelStreamSubscription();
     _purgeMessageCache();

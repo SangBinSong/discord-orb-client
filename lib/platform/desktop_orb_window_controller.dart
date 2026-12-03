@@ -42,6 +42,9 @@ class DesktopOrbWindowController implements OrbWindowController {
   bool get usesNativeToastOverlay => _usesNativeToastOverlay;
 
   @override
+  bool get keepsBackgroundStreamWhenPaused => false;
+
+  @override
   Future<bool> hasOverlayPermission() async {
     final granted = await _channel.invokeMethod<bool>('hasOverlayPermission');
     return granted ?? false;
@@ -115,6 +118,9 @@ class DesktopOrbWindowController implements OrbWindowController {
   Future<void> hideToastStack() async {
     await _channel.invokeMethod<void>('hideToastStack');
   }
+
+  @override
+  Future<void> setUnreadCount(int count) async {}
 
   @override
   Future<void> collapsePanel() async {
